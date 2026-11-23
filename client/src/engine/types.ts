@@ -18,3 +18,14 @@ export type OutputType =
 export interface Output { id: string; type: OutputType; pin: string; preset?: number }
 export interface Rung   { id: string; logic: LogicNode; outputs: Output[] }
 export interface Program { lines: Rung[] }
+
+// ---------------- estado real do hardware (modo online) ----------------
+// Vem da linha de log do firmware: I=0100 Q=10 M=0001 T=110,000,000,000 C=2,0,0,0
+export interface HwTimer { EN: boolean; TT: boolean; DN: boolean }
+export interface HwState {
+  inputs: boolean[];
+  outputs: boolean[];
+  memory: boolean[];
+  timers: HwTimer[];
+  counters: number[];     // ACC de cada contador
+}

@@ -1,0 +1,67 @@
+import type { LinkStatus } from "../hooks/useHardware";
+
+export type Sync = "unknown" | "synced" | "dirty";
+
+interface Props {
+  supported: boolean;
+  status: LinkStatus;
+  hasState: boolean;            // já chegou alguma linha de estado do firmware
+  sync: Sync;
+  uploading: boolean;
+  programError: string | null;  // o programa atual não pode ser enviado
+  error: string | null;
+  notice: string | null;
+  log: string[];
+  onConnect: () => void;
+  onDisconnect: () => void;
+  onUpload: () => void;
+  onClearLog: () => void;
+}
+
+const SYNC_TEXT: Record<Sync, string> = {
+  unknown: "Programa do ESP32 desconhecido. Envie para sincronizar.",
+  synced: "O editor é igual ao programa do ESP32.",
+  dirty: "O editor mudou desde o último envio. Envie de novo.",
+};
+
+export function LinkPanel(p: Props) {
+  const status =
+    p.status === "offline" ? "Desconectado. Usando o simulador local." :
+    p.status === "connecting" ? "Conectando… a placa reinicia ao abrir a porta." :
+    p.hasState ? "Online. A tela espelha o hardware." :
+    "Online. Aguardando o estado do firmware (confira o #define PLC_DEBUG).";
+
+  return (
+    <section className="panel">
+      <h2>ESP32</h2>
+
+      {!p.supported && (
+        <p className="msg warn">Web Serial não está disponível aqui. Use Chrome ou Edge no desktop, em HTTPS ou localhost.</p>
+      )}
+
+      <div className="actions link-actions">
+        {p.status === "offline"
+          ? <button className="primary" onClick={p.onConnect} disabled={!p.supported}>Conectar</button>
+          : <button onClick={p.onDisconnect}>Desconectar</button>}
+        <button onClick={p.onUpload} disabled={p.status !== "online" || p.uploading || !!p.programError}>
+          {p.uploading ? "Enviando…" : "Enviar ao ESP32"}
+        </button>
+      </div>
+
+      <p className="hint">{status}</p>
+      {p.status === "online" && <p className="hint">{SYNC_TEXT[p.sync]}</p>}
+
+      {p.programError && <p className="msg error">Programa inválido: {p.programError}</p>}
+      {p.error && <p className="msg error">{p.error}</p>}
+      {p.notice && <p className="msg ok">{p.notice}</p>}
+
+      {p.log.length > 0 && (
+        <details>
+          <summary className="hint">Log serial ({p.log.length})</summary>
+          <div className="log">{[...p.log].reverse().map((l, i) => <div key={i}>{l}</div>)}</div>
+          <div className="actions"><button className="mini" onClick={p.onClearLog}>Limpar log</button></div>
+        </details>
+      )}
+    </section>
+  );
+}

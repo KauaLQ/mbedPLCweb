@@ -1,5 +1,5 @@
 import { NUM, resolveTag } from "./tags";
-import type { LogicNode, Output, Program, Rung } from "./types";
+import type { HwState, LogicNode, Output, OutputType, Program, Rung } from "./types";
 
 export interface TimerState { EN: boolean; TT: boolean; DN: boolean; preset: number; accum: number; startTime: number }
 export interface CounterState { DN: boolean; ACC: number; PRE: number; prevCU: boolean }
@@ -67,6 +67,61 @@ export class PlcEngine {
     this.results = results;
     for (const rung of this.program.lines) this.executeRung(rung);   // 2. lógica
     this.scans++;                             // 3. saídas já estão em this.outputs
+  }
+
+  /**
+   * Modo online: em vez de simular, copia o estado reportado pelo hardware.
+   * O firmware só informa EN/TT/DN dos timers e o ACC dos contadores, então:
+   *  - o ACC do timer é interpolado aqui (conta desde que o TT subiu);
+   *  - o DN do contador é deduzido (ACC > 0 e ACC >= PRE);
+   *  - preset vem das instruções do programa do editor.
+   * `evaluate` = true reavalia a lógica (só para colorir o fluxo de energia, nenhuma saída é executada);
+   * false só atualiza os tempos e pode ser chamado a cada 100 ms sem gerar bordas.
+   */
+  mirror(hw: HwState, now: number, evaluate: boolean) {
+    this.now = Math.floor(now);
+    const ins = this.instructions();
+
+    this.inputs = [...hw.inputs];
+    this.inputImage = [...hw.inputs];
+    this.outputs = [...hw.outputs];
+    this.memory = [...hw.memory];
+
+    hw.timers.forEach((h, i) => {
+      const t = this.timers[i];
+      if (h.TT && !t.TT) t.startTime = this.now;
+      t.EN = h.EN; t.TT = h.TT; t.DN = h.DN;
+      const info = ins.timers.get(i);
+      t.preset = info?.preset ?? 0;
+      t.accum = h.TT ? this.now - t.startTime : h.DN && info?.type === "TON" ? t.preset : 0;
+    });
+
+    hw.counters.forEach((acc, i) => {
+      const c = this.counters[i];
+      c.ACC = acc;
+      c.PRE = ins.counters.get(i) ?? 0;
+      c.DN = c.ACC > 0 && c.ACC >= c.PRE;
+    });
+
+    if (evaluate) {
+      this.results = new Map();
+      for (const rung of this.program.lines) this.evaluate(rung.logic);
+      this.scans++;
+    }
+  }
+
+  // Tipo e preset de cada timer/contador, lidos do programa do editor
+  private instructions() {
+    const timers = new Map<number, { type: OutputType; preset: number }>();
+    const counters = new Map<number, number>();
+    for (const rung of this.program.lines) {
+      for (const o of rung.outputs) {
+        const idx = parseInt(o.pin.slice(1), 10);
+        if (o.type === "TON" || o.type === "TOF") timers.set(idx, { type: o.type, preset: o.preset ?? 0 });
+        else if (o.type === "CTU") counters.set(idx, o.preset ?? 0);
+      }
+    }
+    return { timers, counters };
   }
 
   snapshot(): Snapshot {

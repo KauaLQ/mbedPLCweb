@@ -211,3 +211,47 @@ body.dragging, body.dragging * { cursor: grabbing !important; user-select: none;
   border: 1px solid var(--accent); border-radius: 3px; box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35);
 }
 .drag-ghost span { color: var(--muted); }
+
+/* ==========================================================================
+   Modo online (ESP32) e diálogo de JSON — acrescentar ao FINAL do styles.css
+   ========================================================================== */
+.status.online { color: var(--accent); border-color: var(--accent); }
+.push:disabled { opacity: 1; cursor: default; }           /* online: entradas são só leitura, mas continuam legíveis */
+
+.msg {
+  margin: 8px 0 0; padding: 6px 8px; font-size: 12px;
+  border: 1px solid var(--border); border-radius: 2px; overflow-wrap: anywhere;
+}
+.msg.error { color: var(--danger); border-color: var(--danger); }
+.msg.ok { color: var(--on); border-color: var(--on); }
+.msg.warn { color: var(--lamp); border-color: var(--lamp); }
+.link-actions { margin-top: 0; }
+
+.log {
+  margin-top: 6px; padding: 6px 8px; max-height: 180px; overflow: auto;
+  font: 11px/1.5 var(--mono); background: var(--canvas);
+  border: 1px solid var(--border); border-radius: 2px; overflow-wrap: anywhere;
+}
+details > summary { cursor: pointer; margin-top: 8px; }
+
+.modal-backdrop {
+  position: fixed; inset: 0; z-index: 900; padding: 16px;
+  display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.5);
+}
+.modal {
+  width: min(760px, 100%); max-height: 90vh; display: flex; flex-direction: column; gap: 10px;
+  padding: 14px 16px; background: var(--panel); border: 1px solid var(--border);
+  border-top: 3px solid var(--accent); border-radius: 3px; box-shadow: 0 8px 30px rgba(0, 0, 0, 0.4);
+}
+.modal-head { display: flex; align-items: center; gap: 8px; }
+.tabs { display: flex; gap: 4px; }
+.tabs button.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.json-area {
+  width: 100%; min-height: 300px; flex: 1; resize: vertical;
+  font: 12px/1.5 var(--mono); color: var(--text); background: var(--canvas);
+  border: 1px solid var(--border); border-radius: 2px; padding: 8px;
+}
+.modal .actions { align-items: center; margin-top: 0; }
+.counter { font-size: 12px; color: var(--muted); }
+.counter.warn { color: var(--lamp); }
+.file-pick input { font-size: 12px; color: var(--muted); }

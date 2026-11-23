@@ -3,11 +3,12 @@ import type { Snapshot } from "../engine/plc";
 
 interface Props {
   snap: Snapshot;
+  online: boolean;      // true = entradas/saídas vêm do hardware (somente leitura)
   setInput: (i: number, v: boolean) => void;
   setAnalog: (i: number, v: number) => void;
 }
 
-export function IOPanel({ snap, setInput, setAnalog }: Props) {
+export function IOPanel({ snap, online, setInput, setAnalog }: Props) {
   // false = botão (momentâneo) | true = chave (mantém a posição)
   const [latched, setLatched] = useState<boolean[]>(() => snap.inputs.map(() => false));
 
@@ -18,13 +19,14 @@ export function IOPanel({ snap, setInput, setAnalog }: Props) {
 
   return (
     <section className="panel">
-      <h2>Entradas</h2>
+      <h2>{online ? "Entradas · hardware" : "Entradas"}</h2>
       <div className="io-list">
         {snap.inputs.map((on, i) => (
           <div className="io-row" key={i}>
             <span className={on ? "lamp on" : "lamp"} />
             <button
               className={on ? "push active" : "push"}
+              disabled={online}
               onPointerDown={(e) => {
                 if (latched[i]) return;
                 e.currentTarget.setPointerCapture(e.pointerId);
@@ -36,7 +38,7 @@ export function IOPanel({ snap, setInput, setAnalog }: Props) {
             >
               I{i}
             </button>
-            <button className="mini" onClick={() => toggleMode(i)} title="Alternar entre botão (momentâneo) e chave (retentiva)">
+            <button className="mini" disabled={online} onClick={() => toggleMode(i)} title="Alternar entre botão (momentâneo) e chave (retentiva)">
               {latched[i] ? "chave" : "botão"}
             </button>
           </div>
@@ -47,12 +49,13 @@ export function IOPanel({ snap, setInput, setAnalog }: Props) {
       {snap.analog.map((v, i) => (
         <label className="analog" key={i}>
           <span className="mono">A{i}</span>
-          <input type="range" min={0} max={4095} value={v} onChange={(e) => setAnalog(i, Number(e.target.value))} />
-          <span className="mono value">{v}</span>
+          <input type="range" min={0} max={4095} value={v} disabled={online} onChange={(e) => setAnalog(i, Number(e.target.value))} />
+          <span className="mono value">{online ? "—" : v}</span>
         </label>
       ))}
+      {online && <p className="hint">O firmware ainda não envia as analógicas.</p>}
 
-      <h2>Saídas</h2>
+      <h2>{online ? "Saídas · hardware" : "Saídas"}</h2>
       <div className="io-list outs">
         {snap.outputs.map((on, i) => (
           <div className="io-row" key={i}>

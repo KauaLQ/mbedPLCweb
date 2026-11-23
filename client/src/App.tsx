@@ -2,17 +2,23 @@ import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointer
 import { Header } from "./components/Header";
 import { Inspector, type Selection } from "./components/Inspector";
 import { IOPanel } from "./components/IOPanel";
+import { JsonDialog } from "./components/JsonDialog";
+import { LinkPanel, type Sync } from "./components/LinkPanel";
 import { MonitorPanel } from "./components/MonitorPanel";
 import { RungView } from "./components/RungView";
 import { defaultProgram } from "./editor/defaultProgram";
 import { ELEM_W, measure } from "./editor/layout";
+import { exportProgram } from "./editor/serialize";
 import { loadProgram, saveProgram } from "./editor/storage";
 import {
   addOutput, addRung, collectIds, describeNode, findNode, moveNode, moveRung, removeRung,
   type DropHint, type DropZone,
 } from "./editor/tree";
+import { useHardware } from "./hooks/useHardware";
 import { usePlc } from "./hooks/usePlc";
 import type { Program } from "./engine/types";
+import type { Transport } from "./transport/transport";
+import { WebSerialTransport, webSerialSupported } from "./transport/webSerial";
 
 type Theme = "light" | "dark";
 const NO_IDS = new Set<string>();
@@ -56,7 +62,18 @@ export default function App() {
   const [theme, setTheme] = useState<Theme>(initialTheme);
   const [drag, setDrag] = useState<{ rungId: string; id: string; x: number; y: number } | null>(null);
   const [hint, setHint] = useState<DropHint | null>(null);
-  const { snap, running, run, stop, setInput, setAnalog } = usePlc(program);
+  const [jsonOpen, setJsonOpen] = useState(false);
+
+  // Meio de comunicação com o PLC real (trocável: basta outra implementação de Transport)
+  const [transport] = useState<Transport>(() => new WebSerialTransport());
+  const link = useHardware(transport);
+  const online = link.status !== "offline";
+
+  const { snap, running, run, stop, setInput, setAnalog } = usePlc(program, online, link.hw);
+
+  // JSON que o firmware receberia agora (já validado) e comparação com o último programa confirmado pelo ESP32
+  const exported = useMemo(() => exportProgram(program), [program]);
+  const sync: Sync = link.deployed === null ? "unknown" : exported.ok && exported.json === link.deployed ? "synced" : "dirty";
 
   const programRef = useRef(program);
   programRef.current = program;
@@ -135,17 +152,34 @@ export default function App() {
     <div className="app">
       <Header
         running={running}
+        online={online}
         theme={theme}
         onRun={run}
         onStop={stop}
         onExample={() => { setProgram(defaultProgram()); setSel(null); }}
         onClear={() => { setProgram({ lines: [] }); setSel(null); }}
+        onShowJson={() => setJsonOpen(true)}
         onToggleTheme={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
       />
 
       <main className="layout">
         <aside className="side">
-          <IOPanel snap={snap} setInput={setInput} setAnalog={setAnalog} />
+          <LinkPanel
+            supported={webSerialSupported()}
+            status={link.status}
+            hasState={link.hw !== null}
+            sync={sync}
+            uploading={link.uploading}
+            programError={exported.ok ? null : exported.error}
+            error={link.error}
+            notice={link.notice}
+            log={link.log}
+            onConnect={() => void link.connect()}
+            onDisconnect={() => void link.disconnect()}
+            onUpload={() => { if (exported.ok) void link.upload(exported.json); }}
+            onClearLog={link.clearLog}
+          />
+          <IOPanel snap={snap} online={online} setInput={setInput} setAnalog={setAnalog} />
           <MonitorPanel snap={snap} />
         </aside>
 
@@ -189,6 +223,14 @@ export default function App() {
           <b className="mono">{ghost.label}</b>
           <span>{ghost.text}</span>
         </div>
+      )}
+
+      {jsonOpen && (
+        <JsonDialog
+          program={program}
+          onImport={(p) => { setProgram(p); setSel(null); }}
+          onClose={() => setJsonOpen(false)}
+        />
       )}
     </div>
   );

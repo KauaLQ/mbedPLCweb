@@ -1,11 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { PlcEngine, type Snapshot } from "../engine/plc";
-import type { Program } from "../engine/types";
+import type { HwState, Program } from "../engine/types";
 
 export const SCAN_MS = 10;       // mesmo período do firmware
 const UI_EVERY = 3;              // atualiza a tela a cada 3 scans (~30 ms)
+const MIRROR_MS = 100;           // online: só os tempos dos timers mudam entre linhas de estado
 
-export function usePlc(program: Program) {
+/**
+ * Simulador local (online = false) ou espelho do hardware (online = true).
+ * Online, o loop de scan fica parado e o estado vem de `hw` (linha de log do firmware).
+ */
+export function usePlc(program: Program, online: boolean, hw: HwState | null) {
   const engine = useRef<PlcEngine>(new PlcEngine()).current;
   const [running, setRunning] = useState(true);
   const [snap, setSnap] = useState<Snapshot>(() => engine.snapshot());
@@ -16,15 +21,35 @@ export function usePlc(program: Program) {
     setSnap(engine.snapshot());
   }, [engine, program]);
 
+  // Entrar ou sair do modo online: limpa entradas e estado para não misturar simulação com hardware
   useEffect(() => {
-    if (!running) return;
+    engine.inputs = engine.inputs.map(() => false);
+    engine.reset();
+    setSnap(engine.snapshot());
+  }, [engine, online]);
+
+  // Simulação local
+  useEffect(() => {
+    if (!running || online) return;
     let n = 0;
     const id = setInterval(() => {
       engine.scan(performance.now());
       if (++n % UI_EVERY === 0) setSnap(engine.snapshot());
     }, SCAN_MS);
     return () => clearInterval(id);
-  }, [engine, running]);
+  }, [engine, running, online]);
+
+  // Espelho do hardware: reavalia a cada linha de estado e atualiza os tempos a cada 100 ms
+  useEffect(() => {
+    if (!online || !hw) return;
+    engine.mirror(hw, performance.now(), true);
+    setSnap(engine.snapshot());
+    const id = setInterval(() => {
+      engine.mirror(hw, performance.now(), false);
+      setSnap(engine.snapshot());
+    }, MIRROR_MS);
+    return () => clearInterval(id);
+  }, [engine, online, hw, program]);
 
   const setInput = useCallback((i: number, v: boolean) => {
     engine.inputs[i] = v;
