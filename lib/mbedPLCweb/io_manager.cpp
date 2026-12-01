@@ -2,7 +2,12 @@
 #include <stdio.h>
 #include <string.h>
 #include <ctype.h>
+#include <atomic>
 #include "include/io_manager.h"
+#include "include/plc_log.h"
+
+static std::atomic<bool> stateDumpRequested{false};
+void requestStateDump(){ stateDumpRequested = true; }
 
 // Entradas com INPUT_PULLUP: botão pressionado = nível LOW.
 // true  -> contato NO fecha ao pressionar o botão (comportamento de um PLC real)
@@ -282,13 +287,15 @@ void resetPLCState(){
     for(uint8_t i = 0; i < NUM_COUNTERS; i++) counters[i] = Counter();
 
     lastState[0] = '\0';    // força a impressão do estado inicial
-    Serial.println("PLC state resetado!");
+    plcLog.println("PLC state resetado!");
 }
 
 // Formato: I=0100 Q=10 M=0001 T=110,000,000,000 C=2,0,0,0
 //   I/Q/M = um bit por tag (I0 primeiro) | T = EN,TT,DN de cada timer | C = ACC de cada contador
 // Só imprime quando algo muda (o ACC do timer fica de fora para não imprimir a cada scan).
 void printStateIfChanged(){
+    if(stateDumpRequested.exchange(false)) lastState[0] = '\0';
+    
     char buf[128];
     size_t n = 0;
 
@@ -308,7 +315,7 @@ void printStateIfChanged(){
     }
 
     if(strcmp(buf, lastState) != 0){
-        Serial.println(buf);
+        plcLog.println(buf);
         strcpy(lastState, buf);
     }
 }

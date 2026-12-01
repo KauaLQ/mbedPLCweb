@@ -4,11 +4,12 @@
 #include <utility>
 #include "include/ladder_parser.h"
 #include "include/io_manager.h"
+#include "include/plc_log.h"
 
 static const int MAX_DEPTH = 8;     // aninhamento máximo de OP
 
 static bool tagError(const char *name){
-    Serial.printf("Tag invalida ou nao permitida: %s\n", name);
+    plcLog.printf("Tag invalida ou nao permitida: %s\n", name);
     return false;
 }
 
@@ -43,7 +44,7 @@ static bool parseCompareOp(const char *op, CmpType &out){
 
 static bool parseNode(JsonObjectConst obj, Node &node, int depth){
     if(depth > MAX_DEPTH){
-        Serial.println("Aninhamento de OP excede o limite");
+        plcLog.println("Aninhamento de OP excede o limite");
         return false;
     }
     const char *type = obj["type"] | "";
@@ -54,7 +55,7 @@ static bool parseNode(JsonObjectConst obj, Node &node, int depth){
         if(strcmp(mode, "NO") == 0)      node.invert = false;
         else if(strcmp(mode, "NC") == 0) node.invert = true;
         else{
-            Serial.printf("Modo invalido: %s\n", mode);
+            plcLog.printf("Modo invalido: %s\n", mode);
             return false;
         }
         return parseBoolTag(obj["pin"] | "", node.tag);
@@ -74,7 +75,7 @@ static bool parseNode(JsonObjectConst obj, Node &node, int depth){
         node.type = COMPARE;
         const char *op = obj["op"] | "";
         if(!parseCompareOp(op, node.cmp.op)){
-            Serial.printf("Operador de comparacao invalido: %s\n", op);
+            plcLog.printf("Operador de comparacao invalido: %s\n", op);
             return false;
         }
         return parseValueTag(obj["left"], node.cmp.left) &&
@@ -87,13 +88,13 @@ static bool parseNode(JsonObjectConst obj, Node &node, int depth){
         if(strcmp(op, "AND") == 0)     node.op = AND;
         else if(strcmp(op, "OR") == 0) node.op = OR;
         else{
-            Serial.printf("Operador logico invalido: %s\n", op);
+            plcLog.printf("Operador logico invalido: %s\n", op);
             return false;
         }
 
         JsonArrayConst children = obj["nodes"];
         if(children.isNull() || children.size() == 0){
-            Serial.println("OP sem filhos");
+            plcLog.println("OP sem filhos");
             return false;
         }
         for(JsonObjectConst child : children){
@@ -104,7 +105,7 @@ static bool parseNode(JsonObjectConst obj, Node &node, int depth){
         return true;
     }
 
-    Serial.printf("Tipo de no desconhecido: %s\n", type);
+    plcLog.printf("Tipo de no desconhecido: %s\n", type);
     return false;
 }
 
@@ -133,7 +134,7 @@ static bool parseOutput(JsonObjectConst obj, Output &out){
     else if(strcmp(type, "RES_TIMER") == 0)   { out.type = OUT_RES_TIMER;   targetOk = isTimerTag(out.target); }
     else if(strcmp(type, "RES_COUNTER") == 0) { out.type = OUT_RES_COUNTER; targetOk = isCounterTag(out.target); }
     else{
-        Serial.printf("Tipo de saida desconhecido: %s\n", type);
+        plcLog.printf("Tipo de saida desconhecido: %s\n", type);
         return false;
     }
 
@@ -142,7 +143,7 @@ static bool parseOutput(JsonObjectConst obj, Output &out){
     if(needsPreset){
         JsonVariantConst preset = obj["preset"];
         if(!preset.is<long>() || preset.as<long>() < 0){
-            Serial.printf("Preset ausente ou invalido em %s\n", pin);
+            plcLog.printf("Preset ausente ou invalido em %s\n", pin);
             return false;
         }
         out.preset = preset.as<long>();
@@ -169,27 +170,27 @@ bool parseProgram(const String &json, Program &out){
     JsonDocument doc;
     DeserializationError error = deserializeJson(doc, json);
     if(error){
-        Serial.print("Erro ao parsear JSON: ");
-        Serial.println(error.c_str());
+        plcLog.print("Erro ao parsear JSON: ");
+        plcLog.println(error.c_str());
         return false;
     }
 
     JsonArrayConst lines = doc["lines"];
     if(lines.isNull()){
-        Serial.println("Campo 'lines' ausente");
+        plcLog.println("Campo 'lines' ausente");
         return false;
     }
 
     for(JsonObjectConst lineObj : lines){
         Line line;
         if(!parseLine(lineObj, line)){
-            Serial.printf("Erro na linha %u\n", (unsigned)(out.size() + 1));
+            plcLog.printf("Erro na linha %u\n", (unsigned)(out.size() + 1));
             out.clear();
             return false;
         }
         out.push_back(std::move(line));
     }
 
-    Serial.println("Programa validado!");
+    plcLog.println("Programa validado!");
     return true;
 }

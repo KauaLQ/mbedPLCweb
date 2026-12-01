@@ -17,8 +17,9 @@ import {
 import { useHardware } from "./hooks/useHardware";
 import { usePlc } from "./hooks/usePlc";
 import type { Program } from "./engine/types";
-import type { Transport } from "./transport/transport";
-import { WebSerialTransport, webSerialSupported } from "./transport/webSerial";
+import {
+  createTransports, initialTransportKind, saveTransportKind, transportSupported, type TransportKind,
+} from "./transport";
 
 type Theme = "light" | "dark";
 const NO_IDS = new Set<string>();
@@ -64,9 +65,10 @@ export default function App() {
   const [hint, setHint] = useState<DropHint | null>(null);
   const [jsonOpen, setJsonOpen] = useState(false);
 
-  // Meio de comunicação com o PLC real (trocável: basta outra implementação de Transport)
-  const [transport] = useState<Transport>(() => new WebSerialTransport());
-  const link = useHardware(transport);
+  // Meios de comunicação com o PLC real (USB e BLE); só dá para trocar com a conexão fechada
+  const [transports] = useState(createTransports);
+  const [kind, setKind] = useState<TransportKind>(initialTransportKind);
+  const link = useHardware(transports[kind]);
   const online = link.status !== "offline";
 
   const { snap, running, run, stop, setInput, setAnalog } = usePlc(program, online, link.hw);
@@ -165,7 +167,8 @@ export default function App() {
       <main className="layout">
         <aside className="side">
           <LinkPanel
-            supported={webSerialSupported()}
+            kind={kind}
+            supported={transportSupported(kind)}
             status={link.status}
             hasState={link.hw !== null}
             sync={sync}
@@ -174,6 +177,7 @@ export default function App() {
             error={link.error}
             notice={link.notice}
             log={link.log}
+            onKind={(k) => { setKind(k); saveTransportKind(k); }}
             onConnect={() => void link.connect()}
             onDisconnect={() => void link.disconnect()}
             onUpload={() => { if (exported.ok) void link.upload(exported.json); }}

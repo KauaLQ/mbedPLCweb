@@ -35,6 +35,7 @@ void executeCTU(uint8_t idx, bool rungCondition, int preset);
 void resetCounter(uint8_t idx);
 
 void resetPLCState();
-void printStateIfChanged();   // debug: imprime I/Q/M/T/C quando algo muda
+void printStateIfChanged();     // debug: imprime I/Q/M/T/C quando algo muda
+void requestStateDump();        // faz printStateIfChanged() imprimir de novo mesmo sem mudança
 
 #endif

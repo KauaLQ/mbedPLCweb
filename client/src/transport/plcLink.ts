@@ -47,27 +47,33 @@ export function parseStateLine(line: string): HwState | null {
 export interface UploadResult { saved: boolean | null }   // null = validado, mas sem confirmação da flash
 export interface UploadWatcher {
   feed: (line: string) => void;
+  arm: () => void;          // começa a contar o timeout (chamar quando o envio terminar)
   cancel: () => void;
   result: Promise<UploadResult>;
 }
 
 export function waitForUpload(timeoutMs: number): UploadWatcher {
   let feed: (line: string) => void = () => undefined;
+  let arm: () => void = () => undefined;
   let cancel: () => void = () => undefined;
 
   const result = new Promise<UploadResult>((resolve, reject) => {
     let validated = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const details: string[] = [];
-    const timer = setTimeout(() => {
-      if (validated) resolve({ saved: null });
-      else reject(new Error("O ESP32 não respondeu ao envio. Confira se o firmware está rodando."));
-    }, timeoutMs);
+
+    arm = () => {
+      timer = setTimeout(() => {
+        if (validated) resolve({ saved: null });
+        else reject(new Error("O ESP32 não respondeu ao envio. Confira se o firmware está rodando."));
+      }, timeoutMs);
+    };
 
     feed = (line) => {
       if (line.includes("Programa validado!")) { validated = true; return; }
       if (line.includes("Dados gravados com sucesso")) { clearTimeout(timer); resolve({ saved: true }); return; }
       if (line.includes("foi salvo na flash")) { clearTimeout(timer); resolve({ saved: false }); return; }
-      if (line.includes("Programa inv") || line.includes("excede o tamanho") || line.includes("Timeout de recep")) {
+      if (line.includes("Programa inv") || line.includes("excede o tamanho") || line.includes("Timeout de recep") || line.includes("Buffer BLE estourou")) {
         clearTimeout(timer);
         const why = details.length ? details.join(" | ") : line;
         reject(new Error(`O ESP32 rejeitou o programa: ${why}`));
@@ -81,5 +87,5 @@ export function waitForUpload(timeoutMs: number): UploadWatcher {
     cancel = () => { clearTimeout(timer); reject(new Error("A conexão foi encerrada durante o envio.")); };
   });
 
-  return { feed, cancel, result };
+  return { feed, arm, cancel, result };
 }

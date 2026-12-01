@@ -1,9 +1,11 @@
 import type { LinkStatus } from "../hooks/useHardware";
+import { TRANSPORT_KINDS, type TransportKind } from "../transport";
 
 export type Sync = "unknown" | "synced" | "dirty";
 
 interface Props {
-  supported: boolean;
+  kind: TransportKind;
+  supported: boolean;           // o navegador suporta o meio escolhido
   status: LinkStatus;
   hasState: boolean;            // já chegou alguma linha de estado do firmware
   sync: Sync;
@@ -12,6 +14,7 @@ interface Props {
   error: string | null;
   notice: string | null;
   log: string[];
+  onKind: (k: TransportKind) => void;
   onConnect: () => void;
   onDisconnect: () => void;
   onUpload: () => void;
@@ -25,19 +28,30 @@ const SYNC_TEXT: Record<Sync, string> = {
 };
 
 export function LinkPanel(p: Props) {
+  const connecting = p.kind === "serial"
+    ? "Conectando… a placa reinicia ao abrir a porta."
+    : "Conectando ao dispositivo BLE…";
   const status =
     p.status === "offline" ? "Desconectado. Usando o simulador local." :
-    p.status === "connecting" ? "Conectando… a placa reinicia ao abrir a porta." :
+    p.status === "connecting" ? connecting :
     p.hasState ? "Online. A tela espelha o hardware." :
     "Online. Aguardando o estado do firmware (confira o #define PLC_DEBUG).";
+  const unsupported = p.kind === "serial"
+    ? "Web Serial não está disponível aqui. Use Chrome ou Edge no desktop, em HTTPS ou localhost."
+    : "Web Bluetooth não está disponível aqui. Use Chrome ou Edge (desktop ou Android), em HTTPS ou localhost.";
 
   return (
     <section className="panel">
       <h2>ESP32</h2>
 
-      {!p.supported && (
-        <p className="msg warn">Web Serial não está disponível aqui. Use Chrome ou Edge no desktop, em HTTPS ou localhost.</p>
-      )}
+      <label className="field">
+        <span>Conexão</span>
+        <select value={p.kind} disabled={p.status !== "offline"} onChange={(e) => p.onKind(e.target.value as TransportKind)}>
+          {TRANSPORT_KINDS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+        </select>
+      </label>
+
+      {!p.supported && <p className="msg warn">{unsupported}</p>}
 
       <div className="actions link-actions">
         {p.status === "offline"
@@ -57,7 +71,7 @@ export function LinkPanel(p: Props) {
 
       {p.log.length > 0 && (
         <details>
-          <summary className="hint">Log serial ({p.log.length})</summary>
+          <summary className="hint">Log ({p.log.length})</summary>
           <div className="log">{[...p.log].reverse().map((l, i) => <div key={i}>{l}</div>)}</div>
           <div className="actions"><button className="mini" onClick={p.onClearLog}>Limpar log</button></div>
         </details>

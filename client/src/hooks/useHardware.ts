@@ -84,6 +84,7 @@ export function useHardware(transport: Transport) {
     watcher.current = w;
     try {
       await transport.write(frameProgram(json));
+      w.arm();                             // a resposta do firmware só vale depois do envio completo
       const r = await w.result;
       setDeployed(json);
       setNotice(r.saved === false
