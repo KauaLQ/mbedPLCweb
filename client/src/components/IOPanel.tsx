@@ -3,12 +3,13 @@ import type { Snapshot } from "../engine/plc";
 
 interface Props {
   snap: Snapshot;
+  symbols?: Record<string, string>;     // nomes simbólicos aparecem ao lado da tag
   online: boolean;      // true = entradas/saídas vêm do hardware (somente leitura)
   setInput: (i: number, v: boolean) => void;
   setAnalog: (i: number, v: number) => void;
 }
 
-export function IOPanel({ snap, online, setInput, setAnalog }: Props) {
+export function IOPanel({ snap, symbols, online, setInput, setAnalog }: Props) {
   // false = botão (momentâneo) | true = chave (mantém a posição)
   const [latched, setLatched] = useState<boolean[]>(() => snap.inputs.map(() => false));
 
@@ -16,6 +17,7 @@ export function IOPanel({ snap, online, setInput, setAnalog }: Props) {
     setLatched((l) => l.map((v, k) => (k === i ? !v : v)));
     setInput(i, false);
   };
+  const name = (tag: string) => symbols?.[tag]?.trim();
 
   return (
     <section className="panel">
@@ -27,6 +29,7 @@ export function IOPanel({ snap, online, setInput, setAnalog }: Props) {
             <button
               className={on ? "push active" : "push"}
               disabled={online}
+              title={name(`I${i}`) ? `I${i} · ${name(`I${i}`)}` : `I${i}`}
               onPointerDown={(e) => {
                 if (latched[i]) return;
                 e.currentTarget.setPointerCapture(e.pointerId);
@@ -36,7 +39,7 @@ export function IOPanel({ snap, online, setInput, setAnalog }: Props) {
               onPointerCancel={() => { if (!latched[i]) setInput(i, false); }}
               onClick={() => { if (latched[i]) setInput(i, !on); }}
             >
-              I{i}
+              I{i}{name(`I${i}`) && <span className="symname"> · {name(`I${i}`)}</span>}
             </button>
             <button className="mini" disabled={online} onClick={() => toggleMode(i)} title="Alternar entre botão (momentâneo) e chave (retentiva)">
               {latched[i] ? "chave" : "botão"}
@@ -60,7 +63,7 @@ export function IOPanel({ snap, online, setInput, setAnalog }: Props) {
         {snap.outputs.map((on, i) => (
           <div className="io-row" key={i}>
             <span className={on ? "lamp out on" : "lamp out"} />
-            <span className="mono">Q{i}</span>
+            <span className="mono">Q{i}{name(`Q${i}`) && <span className="symname"> · {name(`Q${i}`)}</span>}</span>
           </div>
         ))}
       </div>

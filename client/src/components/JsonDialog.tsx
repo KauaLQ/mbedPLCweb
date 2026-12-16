@@ -11,11 +11,12 @@ interface Props {
 export function JsonDialog({ program, onImport, onClose }: Props) {
   const [tab, setTab] = useState<"export" | "import">("export");
   const [pretty, setPretty] = useState(true);
+  const [meta, setMeta] = useState(false);          // inclui nomes das tags e comentários (arquivo de projeto)
   const [draft, setDraft] = useState("");
   const [copied, setCopied] = useState(false);
   const area = useRef<HTMLTextAreaElement>(null);
 
-  const out = useMemo(() => exportProgram(program, pretty), [program, pretty]);
+  const out = useMemo(() => exportProgram(program, pretty, meta), [program, pretty, meta]);
   const imported = useMemo(() => (draft.trim() ? importProgram(draft) : null), [draft]);
 
   useEffect(() => {
@@ -62,9 +63,12 @@ export function JsonDialog({ program, onImport, onClose }: Props) {
             )}
             <div className="actions">
               <span className={bytes > MAX_PROGRAM_BYTES * 0.9 ? "mono counter warn" : "mono counter"}>
-                {bytes} / {MAX_PROGRAM_BYTES} bytes (compacto)
+                {bytes} / {MAX_PROGRAM_BYTES} bytes (o que vai ao ESP32)
               </span>
               <span className="spacer" />
+              <label className="mono counter" title="Nomes das tags e comentários não vão para o ESP32; servem para salvar o projeto">
+                <input type="checkbox" checked={meta} onChange={(e) => setMeta(e.target.checked)} /> Com nomes e comentários
+              </label>
               <label className="mono counter">
                 <input type="checkbox" checked={pretty} onChange={(e) => setPretty(e.target.checked)} /> Formatado
               </label>

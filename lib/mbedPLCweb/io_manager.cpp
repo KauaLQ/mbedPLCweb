@@ -5,6 +5,7 @@
 #include <atomic>
 #include "include/io_manager.h"
 #include "include/plc_log.h"
+#include "include/plc_runtime.h"
 
 static std::atomic<bool> stateDumpRequested{false};
 void requestStateDump(){ stateDumpRequested = true; }
@@ -313,6 +314,7 @@ void printStateIfChanged(){
     for(uint8_t i = 0; i < NUM_COUNTERS; i++){
         n += snprintf(buf + n, sizeof(buf) - n, "%s%d", i ? "," : "", counters[i].ACC);
     }
+    n += snprintf(buf + n, sizeof(buf) - n, " S=%c", modeLetter());
 
     if(strcmp(buf, lastState) != 0){
         plcLog.println(buf);

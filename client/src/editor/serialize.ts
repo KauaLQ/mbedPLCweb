@@ -1,4 +1,4 @@
-import { TAGS, needsPreset, pinsForOutput } from "../engine/tags";
+import { BASE_TAGS, MAX_SYMBOL_LEN, TAGS, needsPreset, pinsForOutput } from "../engine/tags";
 import type { CmpOp, LogicNode, Mode, Output, OutputType, Program, Rung } from "../engine/types";
 import { normalize, uid } from "./tree";
 
@@ -7,6 +7,7 @@ export const MAX_PROGRAM_BYTES = 8192;
 export const MAX_DEPTH = 8;
 const MAX_RAW_CHARS = 1_000_000;     // proteção contra colar um arquivo gigante
 const MAX_LONG = 2147483647;         // long de 32 bits do ESP32
+const MAX_COMMENT = 200;
 
 const CMP_OPS: CmpOp[] = [">", "<", ">=", "<=", "==", "!="];
 const OUTPUT_TYPES: OutputType[] = ["COIL", "SET", "RESET", "TON", "TOF", "CTU", "RES_TIMER", "RES_COUNTER"];
@@ -17,8 +18,9 @@ export type ImportResult = { ok: true; program: Program; bytes: number } | { ok:
 const byteLength = (s: string) => new TextEncoder().encode(s).length;
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-// ---------------- Program -> JSON do firmware ----------------
-// Mesma estrutura, só sem o campo `id` (que existe apenas na interface).
+// ---------------- Program -> JSON ----------------
+// Mesma estrutura do firmware, sem o campo `id` (que existe apenas na interface).
+// Com `withMeta`, acrescenta nomes simbólicos e comentários (arquivo de projeto: o firmware ignora, mas não precisa recebê-los).
 function nodeOut(n: LogicNode): object {
   switch (n.type) {
     case "CONTACT": return { type: n.type, pin: n.pin, mode: n.mode };
@@ -34,18 +36,33 @@ function outputOut(o: Output): object {
   return needsPreset(o.type) ? { ...base, preset: o.preset ?? 0 } : base;
 }
 
-const toFirmware = (p: Program) => ({
-  lines: p.lines.map((r) => ({ logic: nodeOut(r.logic), outputs: r.outputs.map(outputOut) })),
-});
+function build(p: Program, withMeta: boolean) {
+  const symbols = p.symbols && Object.keys(p.symbols).length > 0 ? p.symbols : null;
+  return {
+    lines: p.lines.map((r) => ({
+      ...(withMeta && r.comment ? { comment: r.comment } : {}),
+      logic: nodeOut(r.logic),
+      outputs: r.outputs.map(outputOut),
+    })),
+    ...(withMeta && symbols ? { symbols } : {}),
+  };
+}
+
+const toFirmware = (p: Program) => build(p, false);
+
+// Chave da lógica: muda quando o programa executável muda (ids incluídos), não com comentários ou nomes.
+// Evita zerar a simulação quando só se digita um comentário.
+export const logicKey = (p: Program) =>
+  JSON.stringify(p.lines, (k, v) => (k === "comment" ? undefined : v));
 
 // Gera o JSON e confere com a MESMA validação do import: se passou aqui, o firmware aceita.
-// `bytes` é sempre o tamanho do payload compacto (o que de fato vai pela serial).
-export function exportProgram(program: Program, pretty = false): ExportResult {
-  const obj = toFirmware(program);
-  const compact = JSON.stringify(obj);
+// `bytes` é sempre o tamanho do payload compacto do firmware (o que de fato vai ao ESP32).
+export function exportProgram(program: Program, pretty = false, withMeta = false): ExportResult {
+  const compact = JSON.stringify(toFirmware(program));
   const check = importProgram(compact);
   if (!check.ok) return check;
-  return { ok: true, json: pretty ? JSON.stringify(obj, null, 2) : compact, bytes: check.bytes };
+  const obj = build(program, withMeta);
+  return { ok: true, json: withMeta || pretty ? JSON.stringify(obj, null, pretty ? 2 : undefined) : compact, bytes: check.bytes };
 }
 
 // ---------------- JSON -> Program (equivalente ao parseProgram do firmware) ----------------
@@ -136,7 +153,21 @@ function parseRung(v: unknown): Rung {
   const raw = v.outputs;                                  // outputs é opcional
   if (raw !== undefined && !Array.isArray(raw)) throw new Error("'outputs' deve ser uma lista");
   const outputs = ((raw as unknown[] | undefined) ?? []).map(parseOutput);
-  return { id: uid(), logic, outputs };
+  const rung: Rung = { id: uid(), logic, outputs };
+  if (typeof v.comment === "string" && v.comment) rung.comment = v.comment.slice(0, MAX_COMMENT);   // só do arquivo de projeto
+  return rung;
+}
+
+function parseSymbols(v: unknown): Record<string, string> | undefined {
+  if (v === undefined) return undefined;
+  if (!isObj(v)) throw new Error("'symbols' deve ser um objeto");
+  const symbols: Record<string, string> = {};
+  for (const [tag, name] of Object.entries(v)) {
+    if (!BASE_TAGS.includes(tag)) throw new Error(`símbolo para tag inexistente: "${tag}"`);
+    if (typeof name !== "string") throw new Error(`nome inválido para ${tag}`);
+    if (name.trim()) symbols[tag] = name.trim().slice(0, MAX_SYMBOL_LEN);
+  }
+  return symbols;
 }
 
 export function importProgram(source: string): ImportResult {
@@ -157,6 +188,9 @@ export function importProgram(source: string): ImportResult {
         try { return parseRung(l); } catch (e) { throw new Error(`Linha ${i + 1}: ${errText(e)}`); }
       }),
     };
+    const symbols = parseSymbols((raw as Obj).symbols);
+    if (symbols) program.symbols = symbols;
+
     const bytes = byteLength(JSON.stringify(toFirmware(program)));
     if (bytes > MAX_PROGRAM_BYTES) {
       throw new Error(`programa com ${bytes} bytes excede o máximo de ${MAX_PROGRAM_BYTES} bytes`);

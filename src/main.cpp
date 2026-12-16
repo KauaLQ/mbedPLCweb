@@ -1,5 +1,6 @@
 #include <Arduino.h>
 #include "LittleFS.h"
+#include <Preferences.h>
 #include "plc_runtime.h"
 #include "ladder_parser.h"
 #include "io_manager.h"
@@ -98,6 +99,45 @@ void plcTask(void *pvParameters){
     }
 }
 
+// ---------------- configuração persistida (NVS) ----------------
+// autorun = true : o programa entra em RUN sozinho depois de um upload e ao ligar a placa
+// autorun = false: fica em STOP até receber o comando RUN (útil em sala de aula)
+static Preferences prefs;
+static bool autorun = true;
+
+static void loadSettings(){
+    prefs.begin("plc", false);
+    autorun = prefs.getBool("autorun", true);
+}
+
+static void setAutorun(bool value){
+    autorun = value;
+    prefs.putBool("autorun", value);
+}
+
+static void printConfig(){
+    plcLog.printf("CFG autorun=%d\n", autorun ? 1 : 0);
+}
+
+// Comandos curtos: <CMD>RUN<END>. Só pedem a ação; quem executa é o plcTask (ou a configuração).
+void handleCommand(const String &raw){
+    String cmd = raw;
+    cmd.trim();
+    cmd.toUpperCase();
+
+    if(cmd == "RUN")                            requestMode(MODE_RUN);
+    else if(cmd == "STOP" || cmd == "RESET")    requestMode(MODE_STOP);     // STOP também limpa o ERRO
+    else if(cmd == "AUTORUN:0" || cmd == "AUTORUN:1"){
+        setAutorun(cmd.endsWith("1"));
+        printConfig();
+    }
+    else if(cmd == "STATUS"){
+        printConfig();
+        requestStateDump();                     // reimprime a linha de estado (inclui o modo)
+    }
+    else plcLog.printf("Comando desconhecido: %s\n", cmd.c_str());
+}
+
 // Chamado pelo serialTask para qualquer canal (USB ou BLE): um upload por vez
 void handleUpload(const String &json){
     plcLog.printf("Programa recebido (%u bytes)\n", (unsigned)json.length());
@@ -110,10 +150,11 @@ void handleUpload(const String &json){
         return;
     }
 
-    submitProgram(program);     // o plcTask troca no início do próximo scan
+    submitProgram(program, autorun);    // o plcTask troca no início do próximo scan (RUN ou STOP, conforme autorun)
     if(!saveProgramToFlash(json)){
         plcLog.println("Aviso: programa ativo, mas NÃO foi salvo na flash");
     }
+    if(!autorun) plcLog.println("Programa carregado em STOP (autorun desligado): envie RUN para iniciar");
     blinkLED(LED_PIN);          // Feedback para o usuário de upload bem-sucedido
 
 #ifdef PLC_DEBUG
@@ -123,8 +164,8 @@ void handleUpload(const String &json){
 
 // Uma task atende os dois canais; cada um tem o seu receptor, então não se misturam
 void serialTask(void *pvParameters){
-    UploadReceiver serialRx(MAX_PROGRAM_SIZE, RX_TIMEOUT_MS, handleUpload);
-    UploadReceiver bleRx(MAX_PROGRAM_SIZE, RX_TIMEOUT_MS, handleUpload);
+    UploadReceiver serialRx(MAX_PROGRAM_SIZE, RX_TIMEOUT_MS, handleUpload, handleCommand);
+    UploadReceiver bleRx(MAX_PROGRAM_SIZE, RX_TIMEOUT_MS, handleUpload, handleCommand);
     serialRx.begin();
     bleRx.begin();
     uint8_t chunk[128];
@@ -159,6 +200,7 @@ void setup(){
     Serial.begin(115200);
     initIO();                       // pinMode de entradas/saídas (pinos definidos no io_manager)
     pinMode(LED_PIN, OUTPUT);
+    loadSettings();                 // autorun
 
     if(!LittleFS.begin(true)){
         plcLog.println("Erro ao montar LittleFS");
@@ -169,7 +211,7 @@ void setup(){
         plcLog.println("Carregando programa default...");
         parseProgram(testJSON10, *program);
     }
-    submitProgram(program);
+    submitProgram(program, autorun);    // autorun desligado: a placa liga em STOP
 
     bleBegin();                     // cria buffers e liga o log também por BLE (antes das tasks que os usam)
 

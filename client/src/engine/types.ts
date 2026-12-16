@@ -1,5 +1,5 @@
 // Modelo do programa: mesmas chaves do JSON do firmware (lines / logic / outputs).
-// O campo `id` existe só na interface; o firmware simplesmente o ignora.
+// Só existem na interface (o firmware nunca recebe): `id`, `comment` e `symbols`.
 
 export type Mode = "NO" | "NC";
 export type CmpOp = ">" | "<" | ">=" | "<=" | "==" | "!=";
@@ -16,11 +16,13 @@ export type OutputType =
   | "RES_TIMER" | "RES_COUNTER";
 
 export interface Output { id: string; type: OutputType; pin: string; preset?: number }
-export interface Rung   { id: string; logic: LogicNode; outputs: Output[] }
-export interface Program { lines: Rung[] }
+export interface Rung   { id: string; logic: LogicNode; outputs: Output[]; comment?: string }
+// symbols: nome simbólico por tag base ("I0" -> "Partida"); vale também para T0.DN, T0.ACC...
+export interface Program { lines: Rung[]; symbols?: Record<string, string> }
 
 // ---------------- estado real do hardware (modo online) ----------------
-// Vem da linha de log do firmware: I=0100 Q=10 M=0001 T=110,000,000,000 C=2,0,0,0
+// Vem da linha de log do firmware: I=0100 Q=10 M=0001 T=110,000,000,000 C=2,0,0,0 S=R
+export type PlcMode = "RUN" | "STOP" | "ERROR";
 export interface HwTimer { EN: boolean; TT: boolean; DN: boolean }
 export interface HwState {
   inputs: boolean[];
@@ -28,4 +30,5 @@ export interface HwState {
   memory: boolean[];
   timers: HwTimer[];
   counters: number[];     // ACC de cada contador
+  mode: PlcMode;          // S=R/S/E (firmware antigo, sem S, é tratado como RUN)
 }

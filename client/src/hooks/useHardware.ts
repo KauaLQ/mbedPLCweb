@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { MAX_PROGRAM_BYTES } from "../editor/serialize";
 import type { HwState } from "../engine/types";
-import { frameProgram, parseStateLine, waitForUpload, type UploadWatcher } from "../transport/plcLink";
+import {
+  frameCommand, frameProgram, parseConfigLine, parseStateLine, waitForUpload, type UploadWatcher,
+} from "../transport/plcLink";
 import { errorMessage, type Transport } from "../transport/transport";
 
 export type LinkStatus = "offline" | "connecting" | "online";
@@ -10,10 +12,11 @@ const READY_TIMEOUT_MS = 2500;    // abrir a porta reinicia o ESP32: espera o pr
 const UPLOAD_TIMEOUT_MS = 5000;
 const MAX_LOG = 150;
 
-/** Conexão com o PLC real: estado, log serial e envio de programa. Não conhece Web Serial, só `Transport`. */
+/** Conexão com o PLC real: estado, log, comandos e envio de programa. Não conhece Web Serial/BLE, só `Transport`. */
 export function useHardware(transport: Transport) {
   const [status, setStatus] = useState<LinkStatus>("offline");
   const [hw, setHw] = useState<HwState | null>(null);
+  const [autorun, setAutorun] = useState<boolean | null>(null);    // null = ainda não informado pelo firmware
   const [log, setLog] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -31,6 +34,9 @@ export function useHardware(transport: Transport) {
         setStatus((s) => (s === "connecting" ? "online" : s));   // 1º estado = firmware pronto
         return;
       }
+      const cfg = parseConfigLine(line);
+      if (cfg) { setAutorun(cfg.autorun); return; }
+      if (line.startsWith("ERRO:")) setError(line);              // falha do firmware: fica visível, não só no log
       setLog((l) => [...l.slice(-(MAX_LOG - 1)), line]);
       watcher.current?.feed(line);
     });
@@ -40,6 +46,7 @@ export function useHardware(transport: Transport) {
       watcher.current?.cancel();
       setStatus("offline");
       setHw(null);
+      setAutorun(null);
       setDeployed(null);
       if (abrupt) setError(reason);
     });
@@ -70,6 +77,25 @@ export function useHardware(transport: Transport) {
 
   const disconnect = useCallback(() => transport.disconnect(), [transport]);
 
+  // Comandos curtos (RUN, STOP, AUTORUN:x...). A resposta chega pela linha de estado / CFG.
+  const sendCommand = useCallback(async (cmd: string) => {
+    if (status !== "online") return;
+    try {
+      await transport.write(frameCommand(cmd));
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  }, [transport, status]);
+
+  // Ao ficar online, pergunta a configuração (autorun) e força o estado atual
+  useEffect(() => {
+    if (status === "online") void sendCommand("STATUS");
+  }, [status, sendCommand]);
+
+  const run = useCallback(() => sendCommand("RUN"), [sendCommand]);
+  const stop = useCallback(() => { setError(null); return sendCommand("STOP"); }, [sendCommand]);   // STOP também limpa o ERRO
+  const changeAutorun = useCallback((v: boolean) => sendCommand(v ? "AUTORUN:1" : "AUTORUN:0"), [sendCommand]);
+
   const upload = useCallback(async (json: string) => {
     if (status !== "online" || uploading) return;
     if (new TextEncoder().encode(json).length > MAX_PROGRAM_BYTES) {
@@ -89,7 +115,7 @@ export function useHardware(transport: Transport) {
       setDeployed(json);
       setNotice(r.saved === false
         ? "Programa ativo no ESP32, mas não foi gravado na flash."
-        : "Programa enviado e ativo no ESP32.");
+        : autorun === false ? "Programa enviado. A placa está em STOP: clique em Executar." : "Programa enviado e ativo no ESP32.");
     } catch (e) {
       w.cancel();                          // para o timer se a falha foi no envio
       setError(errorMessage(e));
@@ -97,9 +123,12 @@ export function useHardware(transport: Transport) {
       watcher.current = null;
       setUploading(false);
     }
-  }, [transport, status, uploading]);
+  }, [transport, status, uploading, autorun]);
 
   const clearLog = useCallback(() => setLog([]), []);
 
-  return { status, hw, log, error, notice, uploading, deployed, connect, disconnect, upload, clearLog };
+  return {
+    status, hw, autorun, log, error, notice, uploading, deployed,
+    connect, disconnect, upload, run, stop, changeAutorun, clearLog,
+  };
 }

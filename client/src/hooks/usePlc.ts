@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { logicKey } from "../editor/serialize";
 import { PlcEngine, type Snapshot } from "../engine/plc";
 import type { HwState, Program } from "../engine/types";
 
@@ -9,17 +10,22 @@ const MIRROR_MS = 100;           // online: só os tempos dos timers mudam entre
 /**
  * Simulador local (online = false) ou espelho do hardware (online = true).
  * Online, o loop de scan fica parado e o estado vem de `hw` (linha de log do firmware).
+ * A simulação só reinicia quando a LÓGICA muda: comentários e nomes de tags não zeram o estado.
  */
 export function usePlc(program: Program, online: boolean, hw: HwState | null) {
   const engine = useRef<PlcEngine>(new PlcEngine()).current;
   const [running, setRunning] = useState(true);
   const [snap, setSnap] = useState<Snapshot>(() => engine.snapshot());
 
+  const programRef = useRef(program);
+  useEffect(() => { programRef.current = program; });
+  const key = useMemo(() => logicKey(program), [program]);
+
   // Programa novo (ou editado): o estado é zerado, como no firmware
   useEffect(() => {
-    engine.load(program);
+    engine.load(programRef.current);
     setSnap(engine.snapshot());
-  }, [engine, program]);
+  }, [engine, key]);
 
   // Entrar ou sair do modo online: limpa entradas e estado para não misturar simulação com hardware
   useEffect(() => {
@@ -49,7 +55,7 @@ export function usePlc(program: Program, online: boolean, hw: HwState | null) {
       setSnap(engine.snapshot());
     }, MIRROR_MS);
     return () => clearInterval(id);
-  }, [engine, online, hw, program]);
+  }, [engine, online, hw, key]);
 
   const setInput = useCallback((i: number, v: boolean) => {
     engine.inputs[i] = v;

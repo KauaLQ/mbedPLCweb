@@ -1,18 +1,28 @@
 // Protocolo com o firmware (independe do meio de transporte).
 import { NUM } from "../engine/tags";
-import type { HwState, HwTimer } from "../engine/types";
+import type { HwState, HwTimer, PlcMode } from "../engine/types";
 
 // Mesmo enquadramento que o script/json_serial.py usa
 export const frameProgram = (json: string) => `<START>${json}<END>`;
+// Comandos curtos: RUN, STOP, RESET, STATUS, AUTORUN:0, AUTORUN:1
+export const frameCommand = (cmd: string) => `<CMD>${cmd}<END>`;
+
+// Resposta do firmware a STATUS / AUTORUN: "CFG autorun=1"
+export function parseConfigLine(line: string): { autorun: boolean } | null {
+  const m = /^CFG autorun=([01])$/.exec(line.trim());
+  return m ? { autorun: m[1] === "1" } : null;
+}
+
+const MODES: Record<string, PlcMode> = { R: "RUN", S: "STOP", E: "ERROR" };
 
 /**
  * Interpreta a linha de estado do firmware (printStateIfChanged):
- *   I=0100 Q=10 M=0001 T=110,000,000,000 C=2,0,0,0
+ *   I=0100 Q=10 M=0001 T=110,000,000,000 C=2,0,0,0 S=R      (S é opcional: firmware antigo = RUN)
  * Qualquer outra coisa (log de boot, mensagens, linha cortada) devolve null.
  */
 export function parseStateLine(line: string): HwState | null {
   const parts = line.trim().split(" ");
-  if (parts.length !== 5) return null;
+  if (parts.length !== 5 && parts.length !== 6) return null;
 
   const f: Record<string, string> = {};
   for (const p of parts) {
@@ -38,7 +48,10 @@ export function parseStateLine(line: string): HwState | null {
   }
   if (!cParts.every((c) => /^-?\d+$/.test(c))) return null;
 
-  return { inputs, outputs, memory, timers, counters: cParts.map(Number) };
+  const mode = f.S === undefined ? "RUN" : MODES[f.S];
+  if (!mode) return null;
+
+  return { inputs, outputs, memory, timers, counters: cParts.map(Number), mode };
 }
 
 // ---------------- confirmação do upload ----------------

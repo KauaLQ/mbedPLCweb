@@ -105,8 +105,13 @@ export class PlcEngine {
 
     if (evaluate) {
       this.results = new Map();
-      for (const rung of this.program.lines) this.evaluate(rung.logic);
-      this.scans++;
+      if (hw.mode === "RUN") {
+        for (const rung of this.program.lines) this.evaluate(rung.logic);
+        this.scans++;
+      } else {              // STOP/ERRO: lógica parada e saídas desligadas, sem energia nos trilhos
+        this.edges.clear();
+        this.scans = 0;
+      }
     }
   }
 

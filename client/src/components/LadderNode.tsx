@@ -1,13 +1,15 @@
 import type { PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import type { Snapshot } from "../engine/plc";
 import { fmtSec } from "../engine/format";
+import { symbolOf } from "../engine/tags";
 import type { LogicNode, Output } from "../engine/types";
-import type { DropZone } from "../editor/tree";
+import type { DropZone, OutHint } from "../editor/tree";
 import { ELEM_H, ELEM_W, OUT_W, PAD, WIRE_Y, measure } from "../editor/layout";
 
 export interface DrawCtx {
   rungId: string;
   results: Map<string, boolean>;                       // resultado de cada nó no último scan
+  symbols?: Record<string, string>;                    // nomes simbólicos das tags
   selectedId: string | null;
   dragIds: Set<string>;                                // nós que estão sendo arrastados
   hint: { nodeId: string; zone: DropZone } | null;     // alvo atual da soltura
@@ -15,8 +17,22 @@ export interface DrawCtx {
   onDragStart: (id: string, e: ReactPointerEvent) => void;
 }
 
+export interface OutCtx {
+  rungId: string;
+  snap: Snapshot;
+  symbols?: Record<string, string>;
+  selectedId: string | null;
+  dragIds: Set<string>;
+  hint: OutHint | null;                                // alvo atual da soltura de uma saída
+  onSelect: (id: string) => void;
+  onDragStart: (id: string, e: ReactPointerEvent) => void;
+}
+
 const wire = (on: boolean) => (on ? "wire on" : "wire");
 type Leaf = Exclude<LogicNode, { type: "OP" }>;
+
+// Nomes longos não cabem no elemento: o texto completo fica na dica (<title>)
+const short = (s: string, n = 12) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
 
 // Marca onde o elemento arrastado vai entrar
 function dropMark(zone: DropZone) {
@@ -35,15 +51,20 @@ function drawLeaf(n: Leaf, x: number, y: number, powerIn: boolean, ctx: DrawCtx)
   const cx = ELEM_W / 2;
   const sym = res ? "sym on" : "sym";
   const box = res ? "box on" : "box";
+  const label = (tag: string) => short(symbolOf(tag, ctx.symbols) ?? tag);
+  const full = (tag: string) => { const s = symbolOf(tag, ctx.symbols); return s ? `${tag} (${s})` : tag; };
 
   let half = 9;
   let shape: ReactNode;
   let top: string;
   let bottom = "";
   let bottomClass = "sub";
+  let tip: string;
 
   if (n.type === "CONTACT") {
-    top = n.pin;
+    top = label(n.pin);
+    bottom = symbolOf(n.pin, ctx.symbols) ? n.pin : "";     // com nome, a tag real aparece embaixo
+    tip = `${full(n.pin)} · ${n.mode === "NC" ? "normalmente fechado" : "normalmente aberto"}`;
     shape = (
       <>
         <line className={sym} x1={cx - 9} y1={WIRE_Y - 14} x2={cx - 9} y2={WIRE_Y + 14} />
@@ -53,9 +74,10 @@ function drawLeaf(n: Leaf, x: number, y: number, powerIn: boolean, ctx: DrawCtx)
     );
   } else if (n.type === "COMPARE") {
     half = 28;
-    top = n.left;
-    bottom = n.right;
+    top = label(n.left);
+    bottom = label(n.right);
     bottomClass = "tag";
+    tip = `${full(n.left)} ${n.op} ${full(n.right)}`;
     shape = (
       <>
         <rect className={box} x={cx - 28} y={WIRE_Y - 15} width={56} height={30} rx={2} />
@@ -64,8 +86,9 @@ function drawLeaf(n: Leaf, x: number, y: number, powerIn: boolean, ctx: DrawCtx)
     );
   } else {
     half = 18;
-    top = n.pin;
+    top = label(n.pin);
     bottom = n.type === "R_TRIG" ? "borda ↑" : "borda ↓";
+    tip = `${full(n.pin)} · ${n.type === "R_TRIG" ? "borda de subida" : "borda de descida"}`;
     shape = (
       <>
         <rect className={box} x={cx - 18} y={WIRE_Y - 14} width={36} height={28} rx={2} />
@@ -86,6 +109,7 @@ function drawLeaf(n: Leaf, x: number, y: number, powerIn: boolean, ctx: DrawCtx)
         onClick={() => ctx.onSelect(n.id)}
         onPointerDown={(e) => ctx.onDragStart(n.id, e)}
       >
+        <title>{tip}</title>
         <rect
           className={ctx.selectedId === n.id ? "hit selected" : "hit"}
           data-drop="1" data-rung={ctx.rungId} data-node={n.id}
@@ -160,12 +184,11 @@ export function drawNode(n: LogicNode, x: number, y: number, powerIn: boolean, c
 // ---------------- instruções de saída ----------------
 const OUT_BOX_W = 104;
 
-export function drawOutput(
-  o: Output, x: number, y: number, powerIn: boolean, snap: Snapshot,
-  selected: boolean, onSelect: (id: string) => void,
-) {
+export function drawOutput(o: Output, x: number, y: number, powerIn: boolean, ctx: OutCtx) {
+  const { snap } = ctx;
   const cx = OUT_W / 2;
   const idx = parseInt(o.pin.slice(1), 10);
+  const symName = symbolOf(o.pin, ctx.symbols);
   let shape: ReactNode;
   let half: number;
 
@@ -205,13 +228,29 @@ export function drawOutput(
     );
   }
 
+  const isCoil = o.type === "COIL" || o.type === "SET" || o.type === "RESET";
+  const hint = ctx.hint && ctx.hint.outId === o.id ? ctx.hint : null;
+
   return (
-    <g key={o.id} transform={`translate(${x},${y})`} className="node" onClick={() => onSelect(o.id)}>
-      <rect className={selected ? "hit selected" : "hit"} x={3} y={3} width={OUT_W - 6} height={ELEM_H - 6} rx={3} />
+    <g
+      key={o.id}
+      transform={`translate(${x},${y})`}
+      className={ctx.dragIds.has(o.id) ? "node dragging" : "node"}
+      onClick={() => ctx.onSelect(o.id)}
+      onPointerDown={(e) => ctx.onDragStart(o.id, e)}
+    >
+      <title>{symName ? `${o.type} ${o.pin} (${symName}) · arraste para reordenar` : `${o.type} ${o.pin} · arraste para reordenar`}</title>
+      <rect
+        className={ctx.selectedId === o.id ? "hit selected" : "hit"}
+        data-out-drop="1" data-rung={ctx.rungId} data-output={o.id}
+        x={3} y={3} width={OUT_W - 6} height={ELEM_H - 6} rx={3}
+      />
       <line className={wire(powerIn)} x1={0} y1={WIRE_Y} x2={cx - half} y2={WIRE_Y} />
       <line className={wire(powerIn)} x1={cx + half} y1={WIRE_Y} x2={OUT_W} y2={WIRE_Y} />
       {shape}
-      {(o.type === "COIL" || o.type === "SET" || o.type === "RESET") && <text className="tag" x={cx} y={20} textAnchor="middle">{o.pin}</text>}
+      {isCoil && <text className="tag" x={cx} y={20} textAnchor="middle">{short(symName ?? o.pin)}</text>}
+      {isCoil && symName && <text className="sub" x={cx} y={WIRE_Y + 30} textAnchor="middle">{o.pin}</text>}
+      {hint && <rect className="drop-mark" x={14} y={hint.after ? ELEM_H - 8 : 3} width={OUT_W - 28} height={5} rx={2} />}
     </g>
   );
 }

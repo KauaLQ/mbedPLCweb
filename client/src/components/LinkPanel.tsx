@@ -9,6 +9,7 @@ interface Props {
   status: LinkStatus;
   hasState: boolean;            // já chegou alguma linha de estado do firmware
   sync: Sync;
+  autorun: boolean | null;      // iniciar em RUN após upload/partida (null = firmware ainda não informou)
   uploading: boolean;
   programError: string | null;  // o programa atual não pode ser enviado
   error: string | null;
@@ -18,6 +19,7 @@ interface Props {
   onConnect: () => void;
   onDisconnect: () => void;
   onUpload: () => void;
+  onAutorun: (v: boolean) => void;
   onClearLog: () => void;
 }
 
@@ -64,6 +66,14 @@ export function LinkPanel(p: Props) {
 
       <p className="hint">{status}</p>
       {p.status === "online" && <p className="hint">{SYNC_TEXT[p.sync]}</p>}
+
+      {p.status === "online" && (
+        <label className="check" title="Desligado: depois de um envio (e ao ligar a placa) o programa fica em STOP até você clicar em Executar">
+          <input type="checkbox" checked={p.autorun ?? true} disabled={p.autorun === null}
+            onChange={(e) => p.onAutorun(e.target.checked)} />
+          Iniciar em RUN após enviar / ligar
+        </label>
+      )}
 
       {p.programError && <p className="msg error">Programa inválido: {p.programError}</p>}
       {p.error && <p className="msg error">{p.error}</p>}

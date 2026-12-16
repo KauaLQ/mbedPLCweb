@@ -21,6 +21,28 @@ export const TAGS = {
   counter: range("C", NUM.C),
 };
 
+// Tags que podem ganhar nome simbólico (uma por elemento físico/interno)
+export const BASE_TAGS = [
+  ...range("I", NUM.I), ...range("Q", NUM.Q), ...range("M", NUM.M),
+  ...range("T", NUM.T), ...range("C", NUM.C), ...range("A", NUM.A),
+];
+export const MAX_SYMBOL_LEN = 12;
+
+export const tagBase = (tag: string) => tag.split(".")[0];
+
+// "T0.DN" com T0 = "Bomba" -> "Bomba.DN"; sem nome -> null
+export function symbolOf(tag: string, symbols?: Record<string, string>): string | null {
+  const base = tagBase(tag);
+  const name = symbols?.[base]?.trim();
+  return name ? name + tag.slice(base.length) : null;
+}
+
+// Texto dos <select>: "I0 · Partida"
+export const tagLabel = (tag: string, symbols?: Record<string, string>) => {
+  const s = symbolOf(tag, symbols);
+  return s ? `${tag} · ${s}` : tag;
+};
+
 export function pinsForOutput(type: OutputType): string[] {
   if (type === "TON" || type === "TOF" || type === "RES_TIMER") return TAGS.timer;
   if (type === "CTU" || type === "RES_COUNTER") return TAGS.counter;

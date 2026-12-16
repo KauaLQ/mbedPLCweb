@@ -2,7 +2,7 @@ import type { PointerEvent as ReactPointerEvent } from "react";
 import type { Snapshot } from "../engine/plc";
 import type { Rung } from "../engine/types";
 import { ELEM_H, OUT_W, RAIL_X, WIRE_Y, measure } from "../editor/layout";
-import type { DropHint } from "../editor/tree";
+import type { DropHint, OutHint } from "../editor/tree";
 import { drawNode, drawOutput } from "./LadderNode";
 
 interface Props {
@@ -10,16 +10,22 @@ interface Props {
   index: number;
   total: number;
   snap: Snapshot;
+  symbols?: Record<string, string>;
+  warnings: string[];         // avisos de lint (timer repetido, bobina dupla...)
   selectedId: string | null;
   maxLogicW: number;          // largura da maior lógica: alinha as saídas de todas as linhas
   dragIds: Set<string>;
-  hint: DropHint | null;      // alvo de soltura nesta linha (se houver)
+  hint: DropHint | null;      // alvo de soltura de um elemento nesta linha (se houver)
+  outHint: OutHint | null;    // alvo de soltura de uma saída nesta linha (se houver)
   onDragStart: (id: string, e: ReactPointerEvent) => void;
+  onOutputDragStart: (id: string, e: ReactPointerEvent) => void;
   onSelectNode: (id: string) => void;
   onSelectOutput: (id: string) => void;
   onMove: (dir: -1 | 1) => void;
   onRemove: () => void;
+  onDuplicate: () => void;
   onAddOutput: () => void;
+  onComment: (text: string) => void;
 }
 
 export function RungView(p: Props) {
@@ -37,6 +43,7 @@ export function RungView(p: Props) {
   const { el, out } = drawNode(rung.logic, RAIL_X, 0, live, {
     rungId: rung.id,
     results: snap.results,
+    symbols: p.symbols,
     selectedId: p.selectedId,
     dragIds: p.dragIds,
     hint: p.hint,
@@ -50,12 +57,24 @@ export function RungView(p: Props) {
     <section className={out ? "rung energized" : "rung"}>
       <header className="rung-head">
         <span className="rung-title">Linha {String(p.index + 1).padStart(2, "0")}</span>
-        <span className="spacer" />
-        <button className="mini" onClick={p.onAddOutput} title="Adicionar instrução de saída">+ saída</button>
+        <input
+          className="rung-comment"
+          type="text"
+          value={rung.comment ?? ""}
+          maxLength={200}
+          placeholder="Comentário da linha…"
+          spellCheck={false}
+          onChange={(e) => p.onComment(e.target.value)}
+        />
+        <button className="mini" onClick={p.onAddOutput} title="Adicionar instrução de saída (O)">+ saída</button>
+        <button className="mini" onClick={p.onDuplicate} title="Duplicar linha">⧉</button>
         <button className="mini" onClick={() => p.onMove(-1)} disabled={p.index === 0} title="Mover para cima">↑</button>
         <button className="mini" onClick={() => p.onMove(1)} disabled={p.index === p.total - 1} title="Mover para baixo">↓</button>
         <button className="mini danger" onClick={p.onRemove} title="Excluir linha">✕</button>
       </header>
+      {p.warnings.length > 0 && (
+        <div className="rung-warn">{p.warnings.map((w) => <span key={w}>⚠ {w}</span>)}</div>
+      )}
 
       <div className="rung-scroll">
         <svg width={W} height={H + 4} viewBox={`0 0 ${W} ${H + 4}`}>
@@ -77,7 +96,16 @@ export function RungView(p: Props) {
               <g key={o.id}>
                 <line className={wire(out)} x1={outX} y1={wy} x2={symX} y2={wy} />
                 <line className={wire(out)} x1={symX + OUT_W} y1={wy} x2={railR} y2={wy} />
-                {drawOutput(o, symX, i * ELEM_H, out, snap, p.selectedId === o.id, p.onSelectOutput)}
+                {drawOutput(o, symX, i * ELEM_H, out, {
+                  rungId: rung.id,
+                  snap,
+                  symbols: p.symbols,
+                  selectedId: p.selectedId,
+                  dragIds: p.dragIds,
+                  hint: p.outHint,
+                  onSelect: p.onSelectOutput,
+                  onDragStart: p.onOutputDragStart,
+                })}
               </g>
             );
           })}
