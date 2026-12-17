@@ -13,6 +13,14 @@ export function parseConfigLine(line: string): { autorun: boolean } | null {
   return m ? { autorun: m[1] === "1" } : null;
 }
 
+// Linha analógica do firmware (printAnalogIfChanged): "A=1200,0,0,3300" = mV de A0..A3
+export function parseAnalogLine(line: string): number[] | null {
+  const m = /^A=(-?\d+(?:,-?\d+)*)$/.exec(line.trim());
+  if (!m) return null;
+  const values = m[1].split(",").map(Number);
+  return values.length === NUM.A ? values : null;
+}
+
 const MODES: Record<string, PlcMode> = { R: "RUN", S: "STOP", E: "ERROR" };
 
 /**

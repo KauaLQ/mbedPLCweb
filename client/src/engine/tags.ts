@@ -1,6 +1,6 @@
 import type { OutputType } from "./types";
 
-export const NUM = { I: 4, Q: 2, M: 4, T: 4, C: 4, A: 2 } as const;
+export const NUM = { I: 4, Q: 4, M: 4, T: 4, C: 4, A: 4 } as const;
 
 const range = (p: string, n: number) => Array.from({ length: n }, (_, i) => `${p}${i}`);
 const fields = (p: string, n: number, f: string[]) =>

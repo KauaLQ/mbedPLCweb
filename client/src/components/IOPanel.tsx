@@ -53,10 +53,10 @@ export function IOPanel({ snap, symbols, online, setInput, setAnalog }: Props) {
         <label className="analog" key={i}>
           <span className="mono">A{i}</span>
           <input type="range" min={0} max={4095} value={v} disabled={online} onChange={(e) => setAnalog(i, Number(e.target.value))} />
-          <span className="mono value">{online ? "—" : v}</span>
+          <span className="mono value">{v}</span>
         </label>
       ))}
-      {online && <p className="hint">O firmware ainda não envia as analógicas.</p>}
+      <p className="hint">Valores em mV (0–4095)</p>
 
       <h2>{online ? "Saídas · hardware" : "Saídas"}</h2>
       <div className="io-list outs">

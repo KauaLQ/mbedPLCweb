@@ -9,10 +9,11 @@ const MIRROR_MS = 100;           // online: só os tempos dos timers mudam entre
 
 /**
  * Simulador local (online = false) ou espelho do hardware (online = true).
- * Online, o loop de scan fica parado e o estado vem de `hw` (linha de log do firmware).
+ * Online, o loop de scan fica parado e o estado vem de `hw` (linha de estado do firmware)
+ * e `hwAnalog` (linha A=, em mV).
  * A simulação só reinicia quando a LÓGICA muda: comentários e nomes de tags não zeram o estado.
  */
-export function usePlc(program: Program, online: boolean, hw: HwState | null) {
+export function usePlc(program: Program, online: boolean, hw: HwState | null, hwAnalog: number[] | null) {
   const engine = useRef<PlcEngine>(new PlcEngine()).current;
   const [running, setRunning] = useState(true);
   const [snap, setSnap] = useState<Snapshot>(() => engine.snapshot());
@@ -27,9 +28,10 @@ export function usePlc(program: Program, online: boolean, hw: HwState | null) {
     setSnap(engine.snapshot());
   }, [engine, key]);
 
-  // Entrar ou sair do modo online: limpa entradas e estado para não misturar simulação com hardware
+  // Entrar ou sair do modo online: limpa entradas, analógicas e estado para não misturar simulação com hardware
   useEffect(() => {
     engine.inputs = engine.inputs.map(() => false);
+    engine.analog = engine.analog.map(() => 0);
     engine.reset();
     setSnap(engine.snapshot());
   }, [engine, online]);
@@ -45,9 +47,10 @@ export function usePlc(program: Program, online: boolean, hw: HwState | null) {
     return () => clearInterval(id);
   }, [engine, running, online]);
 
-  // Espelho do hardware: reavalia a cada linha de estado e atualiza os tempos a cada 100 ms
+  // Espelho do hardware: reavalia a cada linha de estado/analógica e atualiza os tempos a cada 100 ms
   useEffect(() => {
     if (!online || !hw) return;
+    if (hwAnalog) engine.analog = [...hwAnalog];
     engine.mirror(hw, performance.now(), true);
     setSnap(engine.snapshot());
     const id = setInterval(() => {
@@ -55,7 +58,7 @@ export function usePlc(program: Program, online: boolean, hw: HwState | null) {
       setSnap(engine.snapshot());
     }, MIRROR_MS);
     return () => clearInterval(id);
-  }, [engine, online, hw, key]);
+  }, [engine, online, hw, hwAnalog, key]);
 
   const setInput = useCallback((i: number, v: boolean) => {
     engine.inputs[i] = v;

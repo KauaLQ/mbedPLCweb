@@ -3,12 +3,15 @@
 #include <string.h>
 #include <ctype.h>
 #include <atomic>
+#include <Wire.h>
+#include <Adafruit_ADS1X15.h>
 #include "include/io_manager.h"
 #include "include/plc_log.h"
 #include "include/plc_runtime.h"
 
 static std::atomic<bool> stateDumpRequested{false};
-void requestStateDump(){ stateDumpRequested = true; }
+static std::atomic<bool> analogDumpRequested{false};
+void requestStateDump(){ stateDumpRequested = true; analogDumpRequested = true; }
 
 // Entradas com INPUT_PULLUP: botão pressionado = nível LOW.
 // true  -> contato NO fecha ao pressionar o botão (comportamento de um PLC real)
@@ -17,14 +20,27 @@ static const bool INPUT_ACTIVE_LOW = true;
 
 // O índice do array é o número da tag: I0 -> inputPins[0], Q1 -> outputPins[1]...
 static const uint8_t inputPins[NUM_INPUTS]   = {16, 17, 18, 19};
-static const uint8_t outputPins[NUM_OUTPUTS] = {32, 33};
+static const uint8_t outputPins[NUM_OUTPUTS] = {32, 33, 4, 13};
 
-/*
-* NOTE: Esse array serve para a implementação futura de entradas analógicas.
-*       Eu pretendo utilizar um AD externo para essa tarefa, como exemplo o ADS1115.
-*       Então, na prática, seria algo como <NOME, ENDEREÇO> e não <NOME, PINO>.
-*/
-static const uint8_t analogPins[NUM_ANALOGS] = {34, 35};
+// ---------------- ENTRADAS ANALÓGICAS (ADS1115 via I2C) ----------------
+// Ligação: SDA = GPIO 21, SCL = GPIO 22 (padrão do ESP32), ADDR -> GND (0x48).
+// Single-ended A0..A3, ganho ±4,096 V: 1 LSB = 125 µV. O valor entregue ao PLC é em mV (0..4095).
+// Com o ADS alimentado em 3,3 V, as entradas não podem passar de VDD + 0,3 V.
+static const uint8_t ADS_ADDR = 0x48;
+static const uint16_t adsMux[NUM_ANALOGS] = {
+    ADS1X15_REG_CONFIG_MUX_SINGLE_0, ADS1X15_REG_CONFIG_MUX_SINGLE_1,
+    ADS1X15_REG_CONFIG_MUX_SINGLE_2, ADS1X15_REG_CONFIG_MUX_SINGLE_3
+};
+
+// Calibração: mV = (bruto - OFFSET) * UV_POR_LSB / 1000
+// Ajuste OFFSET com a entrada em 0 V e UV_POR_LSB comparando com um multímetro.
+static const long ANALOG_OFFSET_COUNTS = 0;
+static const long ANALOG_UV_POR_LSB    = 125;
+static const long ANALOG_MAX           = 4095;
+
+static Adafruit_ADS1115 ads;
+static bool adsOk = false;
+static uint8_t adsChannel = 0;      // canal com a conversão em andamento
 
 // ---------------- ESTADO DO PLC ----------------
 // Imagem das entradas: lida uma vez no início do scan
@@ -48,6 +64,15 @@ void initIO(){
         pinMode(outputPins[i], OUTPUT);
         digitalWrite(outputPins[i], LOW);
     }
+    adsOk = ads.begin(ADS_ADDR, &Wire);          // faz o Wire.begin() padrão
+    if(!adsOk){
+        plcLog.println("ADS1115 nao encontrado: A0..A3 ficam em 0");
+        return;
+    }
+    Wire.setClock(400000);
+    ads.setGain(GAIN_ONE);                       // ±4,096 V
+    ads.setDataRate(RATE_ADS1115_860SPS);        // ~1,2 ms por conversão
+    ads.startADCReading(adsMux[adsChannel], false);
 }
 
 // ---------------- TAGS ----------------
@@ -134,14 +159,28 @@ bool isWritableTag(const TagRef &ref){
 }
 
 // ---------------- CICLO DE SCAN ----------------
+static long toMillivolts(int16_t raw){
+    long mv = ((long)raw - ANALOG_OFFSET_COUNTS) * ANALOG_UV_POR_LSB / 1000;
+    if(mv < 0) mv = 0;
+    if(mv > ANALOG_MAX) mv = ANALOG_MAX;
+    return mv;
+}
+
+// Não bloqueia: lê no máximo um canal por scan e já dispara a conversão do próximo.
+// A cada 4 scans (~40 ms) todos os canais foram atualizados.
+static void updateAnalogs(){
+    if(!adsOk || !ads.conversionComplete()) return;
+    analogImage[adsChannel] = toMillivolts(ads.getLastConversionResults());
+    adsChannel = (adsChannel + 1) % NUM_ANALOGS;
+    ads.startADCReading(adsMux[adsChannel], false);
+}
+
 void readInputs(){
     for(uint8_t i = 0; i < NUM_INPUTS; i++){
         bool level = digitalRead(inputPins[i]);
         inputImage[i] = INPUT_ACTIVE_LOW ? !level : level;
     }
-    for(uint8_t i = 0; i < NUM_ANALOGS; i++){
-        analogImage[i] = analogRead(analogPins[i]);
-    }
+    updateAnalogs();
 }
 
 void writeOutputs(){
@@ -320,4 +359,36 @@ void printStateIfChanged(){
         plcLog.println(buf);
         strcpy(lastState, buf);
     }
+}
+
+// Formato: A=1200,0,0,3300  (mV de A0..A3)
+// Linha separada da de estado: o valor analógico oscila e não pode forçar a reimpressão do estado.
+// No máximo 10 linhas/s e só quando algum canal muda mais que a banda morta (em relação ao último enviado).
+static const unsigned long ANALOG_REPORT_MS = 100;
+static const long ANALOG_DEADBAND = 10;     // mV
+
+void printAnalogIfChanged(){
+    static long lastSent[NUM_ANALOGS];
+    static bool sentOnce = false;
+    static unsigned long lastMs = 0;
+
+    bool dump = analogDumpRequested.exchange(false);
+    unsigned long now = millis();
+    if(!dump && now - lastMs < ANALOG_REPORT_MS) return;
+
+    bool changed = dump || !sentOnce;
+    for(uint8_t i = 0; i < NUM_ANALOGS; i++){
+        if(labs(analogImage[i] - lastSent[i]) >= ANALOG_DEADBAND) changed = true;
+    }
+    if(!changed) return;
+
+    char buf[48];
+    size_t n = snprintf(buf, sizeof(buf), "A=");
+    for(uint8_t i = 0; i < NUM_ANALOGS; i++){
+        n += snprintf(buf + n, sizeof(buf) - n, "%s%ld", i ? "," : "", analogImage[i]);
+        lastSent[i] = analogImage[i];
+    }
+    plcLog.println(buf);
+    sentOnce = true;
+    lastMs = now;
 }

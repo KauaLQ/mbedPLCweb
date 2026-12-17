@@ -4,11 +4,11 @@
 #include "ladder_types.h"
 
 const uint8_t NUM_INPUTS   = 4;
-const uint8_t NUM_OUTPUTS  = 2;
+const uint8_t NUM_OUTPUTS  = 4;     // Q0..Q3 (GPIO 32, 33, 4, 13)
 const uint8_t NUM_MEMORIES = 4;
 const uint8_t NUM_TIMERS   = 4;
 const uint8_t NUM_COUNTERS = 4;
-const uint8_t NUM_ANALOGS  = 2;
+const uint8_t NUM_ANALOGS  = 4;     // A0..A3 (ADS1115, em mV)
 
 void initIO();
 
@@ -36,6 +36,7 @@ void resetCounter(uint8_t idx);
 
 void resetPLCState();
 void printStateIfChanged();     // debug: imprime I/Q/M/T/C quando algo muda
-void requestStateDump();        // faz printStateIfChanged() imprimir de novo mesmo sem mudança
+void printAnalogIfChanged();    // debug: imprime A=mV0,mV1,mV2,mV3 quando algum canal muda
+void requestStateDump();        // faz as duas funções acima imprimirem de novo mesmo sem mudança
 
 #endif

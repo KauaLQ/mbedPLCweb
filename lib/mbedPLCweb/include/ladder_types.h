@@ -7,11 +7,11 @@ enum TagKind {
     TAG_NONE,
     TAG_CONST,      // número literal (usado no COMPARE)
     TAG_INPUT,      // I0..I3
-    TAG_OUTPUT,     // Q0..Q1
+    TAG_OUTPUT,     // Q0..Q3
     TAG_MEMORY,     // M0..M3
     TAG_TIMER,      // T0..T3
     TAG_COUNTER,    // C0..C3
-    TAG_ANALOG      // A0..A1
+    TAG_ANALOG      // A0..A3
 };
 
 enum TagField {

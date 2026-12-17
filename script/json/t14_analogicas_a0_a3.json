@@ -1,0 +1,1 @@
+{"lines":[{"logic":{"type":"COMPARE","left":"A0","op":">","right":2000},"outputs":[{"type":"COIL","pin":"Q0"}]},{"logic":{"type":"COMPARE","left":"A2","op":">","right":1500},"outputs":[{"type":"COIL","pin":"Q2"}]},{"logic":{"type":"COMPARE","left":"A3","op":"<","right":"A1"},"outputs":[{"type":"COIL","pin":"Q3"}]}]}

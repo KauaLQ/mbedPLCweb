@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { MAX_PROGRAM_BYTES } from "../editor/serialize";
 import type { HwState } from "../engine/types";
 import {
-  frameCommand, frameProgram, parseConfigLine, parseStateLine, waitForUpload, type UploadWatcher,
+  frameCommand, frameProgram, parseAnalogLine, parseConfigLine, parseStateLine, waitForUpload, type UploadWatcher,
 } from "../transport/plcLink";
 import { errorMessage, type Transport } from "../transport/transport";
 
@@ -22,6 +22,7 @@ export function useHardware(transport: Transport) {
   const [notice, setNotice] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [deployed, setDeployed] = useState<string | null>(null);   // último JSON confirmado pelo ESP32
+  const [analog, setAnalog] = useState<number[] | null>(null);   // mV de A0..A3 (null = sem leitura)
 
   const watcher = useRef<UploadWatcher | null>(null);
   const readyTimer = useRef<number | undefined>(undefined);
@@ -34,6 +35,8 @@ export function useHardware(transport: Transport) {
         setStatus((s) => (s === "connecting" ? "online" : s));   // 1º estado = firmware pronto
         return;
       }
+      const a = parseAnalogLine(line);
+      if (a) { setAnalog(a); return; }
       const cfg = parseConfigLine(line);
       if (cfg) { setAutorun(cfg.autorun); return; }
       if (line.startsWith("ERRO:")) setError(line);              // falha do firmware: fica visível, não só no log
@@ -46,6 +49,7 @@ export function useHardware(transport: Transport) {
       watcher.current?.cancel();
       setStatus("offline");
       setHw(null);
+      setAnalog(null);
       setAutorun(null);
       setDeployed(null);
       if (abrupt) setError(reason);
@@ -62,6 +66,7 @@ export function useHardware(transport: Transport) {
     setError(null);
     setNotice(null);
     setHw(null);
+    setAnalog(null);
     setStatus("connecting");
     try {
       await transport.connect();
@@ -128,7 +133,7 @@ export function useHardware(transport: Transport) {
   const clearLog = useCallback(() => setLog([]), []);
 
   return {
-    status, hw, autorun, log, error, notice, uploading, deployed,
+    status, hw, analog, autorun, log, error, notice, uploading, deployed,
     connect, disconnect, upload, run, stop, changeAutorun, clearLog,
   };
 }

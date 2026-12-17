@@ -86,6 +86,7 @@ export class PlcEngine {
     this.inputImage = [...hw.inputs];
     this.outputs = [...hw.outputs];
     this.memory = [...hw.memory];
+    this.analogImage = [...this.analog];   // analógicas vêm da linha A= (já copiadas para this.analog)
 
     hw.timers.forEach((h, i) => {
       const t = this.timers[i];
