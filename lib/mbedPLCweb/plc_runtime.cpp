@@ -80,6 +80,9 @@ static void executeLine(Line &line){
             case OUT_CTU:
                 executeCTU(out.target.index, result, (int)out.preset);
                 break;
+            case OUT_PWM:
+                executePWM(out.target.index, result, out.freq, readTagValue(out.duty), out.dutyMax);
+                break;
             case OUT_RES_TIMER:
                 if(result) resetTimer(out.target.index);
                 break;

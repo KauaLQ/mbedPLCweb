@@ -1,11 +1,13 @@
 import { NUM, resolveTag } from "./tags";
-import type { HwState, LogicNode, Output, OutputType, Program, Rung } from "./types";
+import type { HwPwm, HwState, LogicNode, Output, OutputType, Program, Rung } from "./types";
 
 export interface TimerState { EN: boolean; TT: boolean; DN: boolean; preset: number; accum: number; startTime: number }
 export interface CounterState { DN: boolean; ACC: number; PRE: number; prevCU: boolean }
+export interface PwmState { EN: boolean; duty: number; freq: number }   // duty em ‰ (0..1000), freq em Hz
 
 const newTimer = (): TimerState => ({ EN: false, TT: false, DN: false, preset: 0, accum: 0, startTime: 0 });
 const newCounter = (): CounterState => ({ DN: false, ACC: 0, PRE: 0, prevCU: false });
+const newPwm = (): PwmState => ({ EN: false, duty: 0, freq: 0 });
 const fill = <T,>(n: number, f: () => T) => Array.from({ length: n }, f);
 
 export interface Snapshot {
@@ -15,6 +17,7 @@ export interface Snapshot {
   memory: boolean[];
   timers: TimerState[];
   counters: CounterState[];
+  pwm: PwmState[];
   results: Map<string, boolean>;   // resultado de cada nó no último scan (para o fluxo de energia)
   scans: number;
 }
@@ -39,6 +42,7 @@ export class PlcEngine {
   private memory = fill(NUM.M, () => false);
   private timers = fill(NUM.T, newTimer);
   private counters = fill(NUM.C, newCounter);
+  private pwms = fill(NUM.P, newPwm);
   private edges = new Map<string, { prev: boolean; primed: boolean }>();
   private results = new Map<string, boolean>();
   private scans = 0;
@@ -54,6 +58,7 @@ export class PlcEngine {
     this.memory = fill(NUM.M, () => false);
     this.timers = fill(NUM.T, newTimer);
     this.counters = fill(NUM.C, newCounter);
+    this.pwms = fill(NUM.P, newPwm);
     this.edges.clear();
     this.results = new Map();
     this.scans = 0;
@@ -66,7 +71,7 @@ export class PlcEngine {
     const results = new Map<string, boolean>();
     this.results = results;
     for (const rung of this.program.lines) this.executeRung(rung);   // 2. lógica
-    this.scans++;                             // 3. saídas já estão em this.outputs
+    this.scans++;                             // 3. saídas já estão em this.outputs / this.pwms
   }
 
   /**
@@ -74,11 +79,12 @@ export class PlcEngine {
    * O firmware só informa EN/TT/DN dos timers e o ACC dos contadores, então:
    *  - o ACC do timer é interpolado aqui (conta desde que o TT subiu);
    *  - o DN do contador é deduzido (ACC > 0 e ACC >= PRE);
-   *  - preset vem das instruções do programa do editor.
+   *  - preset e frequência do PWM vêm das instruções do programa do editor.
+   * O PWM (EN e duty efetivo) vem da linha P= (`pwm`); as analógicas já foram copiadas para `this.analog`.
    * `evaluate` = true reavalia a lógica (só para colorir o fluxo de energia, nenhuma saída é executada);
    * false só atualiza os tempos e pode ser chamado a cada 100 ms sem gerar bordas.
    */
-  mirror(hw: HwState, now: number, evaluate: boolean) {
+  mirror(hw: HwState, now: number, evaluate: boolean, pwm: HwPwm[] | null = null) {
     this.now = Math.floor(now);
     const ins = this.instructions();
 
@@ -104,6 +110,12 @@ export class PlcEngine {
       c.DN = c.ACC > 0 && c.ACC >= c.PRE;
     });
 
+    this.pwms.forEach((p, i) => {
+      p.EN = pwm?.[i]?.EN ?? false;
+      p.duty = pwm?.[i]?.duty ?? 0;
+      p.freq = ins.pwms.get(i) ?? 0;
+    });
+
     if (evaluate) {
       this.results = new Map();
       if (hw.mode === "RUN") {
@@ -116,18 +128,20 @@ export class PlcEngine {
     }
   }
 
-  // Tipo e preset de cada timer/contador, lidos do programa do editor
+  // Tipo e preset de cada timer/contador e frequência de cada PWM, lidos do programa do editor
   private instructions() {
     const timers = new Map<number, { type: OutputType; preset: number }>();
     const counters = new Map<number, number>();
+    const pwms = new Map<number, number>();
     for (const rung of this.program.lines) {
       for (const o of rung.outputs) {
         const idx = parseInt(o.pin.slice(1), 10);
         if (o.type === "TON" || o.type === "TOF") timers.set(idx, { type: o.type, preset: o.preset ?? 0 });
         else if (o.type === "CTU") counters.set(idx, o.preset ?? 0);
+        else if (o.type === "PWM") pwms.set(idx, o.freq ?? 0);
       }
     }
-    return { timers, counters };
+    return { timers, counters, pwms };
   }
 
   snapshot(): Snapshot {
@@ -139,6 +153,7 @@ export class PlcEngine {
       // ACC só para exibição: limitado ao preset (como num CLP real); o motor usa o valor bruto
       timers: this.timers.map((t) => ({ ...t, accum: Math.min(t.accum, t.preset) })),
       counters: this.counters.map((c) => ({ ...c })),
+      pwm: this.pwms.map((p) => ({ ...p })),
       results: new Map(this.results),
       scans: this.scans,
     };
@@ -156,6 +171,7 @@ export class PlcEngine {
                      : t.field === "TT" ? this.timers[t.index].TT
                      : t.field === "DN" ? this.timers[t.index].DN : false;
       case "C": return t.field === "DN" && this.counters[t.index].DN;
+      case "P": return t.field === "EN" && this.pwms[t.index].EN;
       default: return false;
     }
   }
@@ -168,6 +184,7 @@ export class PlcEngine {
       case "A": return this.analogImage[t.index];
       case "T": return t.field === "ACC" ? this.timers[t.index].accum : t.field === "PRE" ? this.timers[t.index].preset : 0;
       case "C": return t.field === "ACC" ? this.counters[t.index].ACC : t.field === "PRE" ? this.counters[t.index].PRE : 0;
+      case "P": return t.field === "DUTY" ? this.pwms[t.index].duty : 0;
       default: return 0;
     }
   }
@@ -229,6 +246,7 @@ export class PlcEngine {
       case "TON": this.ton(idx, result, o.preset ?? 0); break;
       case "TOF": this.tof(idx, result, o.preset ?? 0); break;
       case "CTU": this.ctu(idx, result, o.preset ?? 0); break;
+      case "PWM": this.pwm(idx, result, o); break;
       case "RES_TIMER": if (result) this.timers[idx] = newTimer(); break;
       case "RES_COUNTER": if (result) { this.counters[idx].ACC = 0; this.counters[idx].DN = false; } break;
     }
@@ -267,5 +285,15 @@ export class PlcEngine {
       if (c.ACC >= c.PRE) c.DN = true;
     }
     c.prevCU = cond;
+  }
+
+  // Mesma conta do firmware: duty‰ = valor * 1000 / max (truncado), limitado a 0..1000.
+  // Linha falsa: desabilitado, duty efetivo 0.
+  private pwm(i: number, cond: boolean, o: Output) {
+    const p = this.pwms[i];
+    const permille = Math.trunc((this.readValue(o.duty ?? "0") * 1000) / (o.max ?? 1000));
+    p.freq = o.freq ?? 0;
+    p.EN = cond;
+    p.duty = cond ? Math.min(1000, Math.max(0, permille)) : 0;
   }
 }

@@ -99,7 +99,7 @@ export default function App() {
   const link = useHardware(transports[kind]);
   const online = link.status !== "offline";
 
-  const { snap, running, run, stop, setInput, setAnalog } = usePlc(program, online, link.hw, link.analog);
+  const { snap, running, run, stop, setInput, setAnalog } = usePlc(program, online, link.hw, link.analog, link.pwm);
 
   // JSON que o firmware receberia agora (já validado) e comparação com o último programa confirmado pelo ESP32
   const exported = useMemo(() => exportProgram(program), [program]);

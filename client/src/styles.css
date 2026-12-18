@@ -298,3 +298,9 @@ kbd {
   background: var(--panel); color: var(--text); border: 1px solid var(--accent);
   border-radius: 3px; box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35);
 }
+
+/* ---------------- PWM ---------------- */
+.pwm-row { display: grid; grid-template-columns: 12px auto 1fr 56px; align-items: center; gap: 8px; }
+.pwm-row .value { text-align: right; font-size: 12px; font-variant-numeric: tabular-nums; }
+.duty-bar { height: 8px; background: var(--canvas); border: 1px solid var(--border); border-radius: 2px; overflow: hidden; }
+.duty-bar > span { display: block; height: 100%; background: var(--lamp); }

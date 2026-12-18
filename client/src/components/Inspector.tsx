@@ -1,4 +1,5 @@
-import { TAGS, needsPreset, pinsForOutput, tagLabel } from "../engine/tags";
+import { fmtDuty } from "../engine/format";
+import { PWM_FREQ_MAX, PWM_FREQ_MIN, TAGS, needsPreset, pinsForOutput, tagLabel } from "../engine/tags";
 import type { CmpOp, LogicNode, Output, OutputType, Program } from "../engine/types";
 import {
   addNode, convertNode, deleteNode, deleteOutput, editNode, editOutput, findNode, moveOutput,
@@ -18,7 +19,8 @@ interface Props {
 const OUTPUT_LABELS: [OutputType, string][] = [
   ["COIL", "COIL · Bobina"], ["SET", "SET · Liga e retém"], ["RESET", "RESET · Desliga"],
   ["TON", "TON · Timer com atraso p/ ligar"], ["TOF", "TOF · Timer com atraso p/ desligar"],
-  ["CTU", "CTU · Contador crescente"], ["RES_TIMER", "RES_TIMER · Zera timer"], ["RES_COUNTER", "RES_COUNTER · Zera contador"],
+  ["CTU", "CTU · Contador crescente"], ["PWM", "PWM · Saída por largura de pulso"],
+  ["RES_TIMER", "RES_TIMER · Zera timer"], ["RES_COUNTER", "RES_COUNTER · Zera contador"],
 ];
 const CMP_OPS: CmpOp[] = [">", "<", ">=", "<=", "==", "!="];
 const isConst = (s: string) => /^-?\d+$/.test(s);
@@ -63,6 +65,7 @@ export function Inspector({ program, sel, onProgram, onSelect }: Props) {
     if (!o) return empty;
     const oi = rung.outputs.indexOf(o);
     const patch = (p: Partial<Output>, key?: string) => onProgram(editOutput(program, rung.id, o.id, p), key);
+    const duty = o.duty ?? "0";
     return (
       <section className="panel">
         <h2>Saída · Linha {rungIndex + 1}</h2>
@@ -73,6 +76,40 @@ export function Inspector({ program, sel, onProgram, onSelect }: Props) {
             <input type="number" min={0} value={o.preset ?? 0}
               onChange={(e) => patch({ preset: Math.max(0, parseInt(e.target.value, 10) || 0) }, `preset:${o.id}`)} />
           </Field>
+        )}
+        {o.type === "PWM" && (
+          <>
+            <Field label={`Frequência (Hz, ${PWM_FREQ_MIN}–${PWM_FREQ_MAX})`}>
+              <input type="number" min={PWM_FREQ_MIN} max={PWM_FREQ_MAX} value={o.freq ?? 1000}
+                onChange={(e) => patch({ freq: Math.max(0, parseInt(e.target.value, 10) || 0) }, `freq:${o.id}`)} />
+            </Field>
+            <Field label="Duty">
+              <Select
+                value={isConst(duty) ? "__const" : duty}
+                options={[["__const", "Constante"], ...withNames(TAGS.value)]}
+                onChange={(v) => patch(v === "__const"
+                  ? { duty: "500", max: undefined }
+                  : { duty: v, max: isConst(duty) ? (v.startsWith("A") ? 3300 : 1000) : o.max })}
+              />
+            </Field>
+            {isConst(duty) ? (
+              <Field label="Valor (‰, 0–1000)">
+                <input type="number" min={0} max={1000} value={duty}
+                  onChange={(e) => patch({ duty: String(Math.min(1000, Math.max(0, parseInt(e.target.value, 10) || 0))) }, `duty:${o.id}`)} />
+              </Field>
+            ) : (
+              <Field label="Fim de escala (= 100 %)">
+                <input type="number" min={1} value={o.max ?? 1000}
+                  onChange={(e) => patch({ max: Math.max(1, parseInt(e.target.value, 10) || 1) }, `max:${o.id}`)} />
+              </Field>
+            )}
+            <p className="hint">
+              {isConst(duty)
+                ? `Duty fixo: ${fmtDuty(Number(duty))} % do período.`
+                : "Duty = valor × 1000 ÷ fim de escala, limitado a 0–100 %. Ex.: A0 (mV) com fim de escala 3300."}
+              {" "}Com a linha desligada a saída fica em nível baixo.
+            </p>
+          </>
         )}
         <div className="actions">
           <button onClick={() => onProgram(moveOutput(program, rung.id, o.id, -1))} disabled={oi === 0} title="Mover para cima (Alt+↑)">↑</button>

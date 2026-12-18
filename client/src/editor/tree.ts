@@ -163,11 +163,13 @@ export function editOutput(p: Program, rungId: string, outId: string, patch: Par
     outputs: r.outputs.map((o) => {
       if (o.id !== outId) return o;
       let next = { ...o, ...patch };
-      if (patch.type) {   // ao trocar o tipo, ajusta pino e preset para algo válido
-        const pins = pinsForOutput(next.type as OutputType);
+      if (patch.type) {   // ao trocar o tipo, ajusta pino e parâmetros para algo válido (e descarta os do tipo anterior)
+        const t = next.type as OutputType;
+        const pins = pinsForOutput(t);
         if (!pins.includes(next.pin)) next.pin = pins[0];
-        if (needsPreset(next.type as OutputType)) next.preset = next.preset ?? (next.type === "CTU" ? 5 : 3000);
-        else next = { id: next.id, type: next.type, pin: next.pin };
+        if (needsPreset(t)) next = { id: next.id, type: t, pin: next.pin, preset: next.preset ?? (t === "CTU" ? 5 : 3000) };
+        else if (t === "PWM") next = { id: next.id, type: t, pin: next.pin, freq: next.freq ?? 1000, duty: next.duty ?? "500" };
+        else next = { id: next.id, type: t, pin: next.pin };
       }
       return next;
     }),

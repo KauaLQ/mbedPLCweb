@@ -1,0 +1,1 @@
+{"lines":[{"logic":{"type":"CONTACT","pin":"I0","mode":"NO"},"outputs":[{"type":"PWM","pin":"P0","freq":1000,"duty":"A0","max":3300}]},{"logic":{"type":"CONTACT","pin":"P0.EN","mode":"NO"},"outputs":[{"type":"COIL","pin":"Q0"}]},{"logic":{"type":"COMPARE","left":"P0.DUTY","op":">=","right":500},"outputs":[{"type":"COIL","pin":"Q1"}]}]}

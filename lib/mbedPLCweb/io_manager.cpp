@@ -1,5 +1,6 @@
 #include <Arduino.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
 #include <atomic>
@@ -11,7 +12,8 @@
 
 static std::atomic<bool> stateDumpRequested{false};
 static std::atomic<bool> analogDumpRequested{false};
-void requestStateDump(){ stateDumpRequested = true; analogDumpRequested = true; }
+static std::atomic<bool> pwmDumpRequested{false};
+void requestStateDump(){ stateDumpRequested = true; analogDumpRequested = true; pwmDumpRequested = true; }
 
 // Entradas com INPUT_PULLUP: botão pressionado = nível LOW.
 // true  -> contato NO fecha ao pressionar o botão (comportamento de um PLC real)
@@ -42,6 +44,16 @@ static Adafruit_ADS1115 ads;
 static bool adsOk = false;
 static uint8_t adsChannel = 0;      // canal com a conversão em andamento
 
+// ---------------- SAÍDAS PWM (LEDC, core Arduino 2.x) ----------------
+// P0 -> GPIO 25, P1 -> GPIO 26.
+// No ESP32 o timer do LEDC é (canal / 2) % 4: os canais 0 e 1 dividem o MESMO timer, e então as duas
+// frequências se sobrescreveriam. Por isso P0 usa o canal 0 e P1 o canal 2: cada um tem o seu timer.
+static const uint8_t pwmPins[NUM_PWMS]     = {25, 26};
+static const uint8_t pwmChannels[NUM_PWMS] = {0, 2};
+static const uint32_t PWM_CLOCK_HZ = 80000000UL;    // clock APB que alimenta o LEDC
+static const uint8_t PWM_MAX_BITS = 16;
+static const uint8_t PWM_MIN_BITS = 10;
+
 // ---------------- ESTADO DO PLC ----------------
 // Imagem das entradas: lida uma vez no início do scan
 static bool inputImage[NUM_INPUTS];
@@ -52,9 +64,49 @@ static bool outputImage[NUM_OUTPUTS];
 static bool memoryState[NUM_MEMORIES];
 static Timer timers[NUM_TIMERS];
 static Counter counters[NUM_COUNTERS];
+// Imagem das saídas PWM: a lógica escreve aqui, o LEDC só muda no fim do scan
+static bool pwmEnable[NUM_PWMS];        // P0.EN
+static unsigned long pwmFreq[NUM_PWMS]; // Hz pedidos pela instrução (0 = nenhuma instrução ativa)
+static long pwmDuty[NUM_PWMS];          // P0.DUTY: duty efetivo em ‰ (0 se desabilitado)
+// O que está de fato configurado no LEDC (evita reconfigurar o timer a cada scan)
+static unsigned long pwmAppliedFreq[NUM_PWMS];
+static uint8_t pwmBits[NUM_PWMS];
+static uint32_t pwmAppliedCounts[NUM_PWMS];
 
 // Última linha impressa por printStateIfChanged()
 static char lastState[128] = "";
+
+// Maior resolução (10 a 16 bits) que a frequência comporta: o divisor do timer precisa ser >= 1,
+// ou seja, freq * 2^bits <= 80 MHz. Frequências baixas ganham mais resolução (50 Hz -> 16 bits).
+static uint8_t pwmResolution(unsigned long freq){
+    uint8_t bits = PWM_MAX_BITS;
+    while(bits > PWM_MIN_BITS && (PWM_CLOCK_HZ >> bits) < freq) bits--;
+    return bits;
+}
+
+// Leva a imagem do canal para o LEDC. Só mexe no hardware quando algo mudou.
+static void writePWM(uint8_t i){
+    uint32_t counts = 0;
+
+    if(pwmEnable[i] && pwmFreq[i] > 0){
+        if(pwmFreq[i] != pwmAppliedFreq[i]){
+            // frequência nova: reconfigura o timer (a resolução também muda, então o duty é reaplicado)
+            pwmBits[i] = pwmResolution(pwmFreq[i]);
+            if(ledcSetup(pwmChannels[i], pwmFreq[i], pwmBits[i]) == 0){
+                plcLog.printf("PWM P%u: falha ao configurar %lu Hz\n", (unsigned)i, pwmFreq[i]);
+            }
+            pwmAppliedFreq[i] = pwmFreq[i];
+            pwmAppliedCounts[i] = UINT32_MAX;       // força o ledcWrite abaixo
+        }
+        // ‰ -> contagens do timer: 1000 ‰ = 2^bits = sempre alto
+        counts = (uint32_t)(((uint64_t)pwmDuty[i] << pwmBits[i]) / 1000);
+    }
+
+    if(counts != pwmAppliedCounts[i]){
+        ledcWrite(pwmChannels[i], counts);
+        pwmAppliedCounts[i] = counts;
+    }
+}
 
 void initIO(){
     for(uint8_t i = 0; i < NUM_INPUTS; i++){
@@ -64,6 +116,16 @@ void initIO(){
         pinMode(outputPins[i], OUTPUT);
         digitalWrite(outputPins[i], LOW);
     }
+
+    // PWM: ordem exigida pelo core 2.x (setup -> attach -> write). Começa em nível baixo.
+    // Fica ANTES do ADS1115 porque o bloco abaixo pode dar return.
+    for(uint8_t i = 0; i < NUM_PWMS; i++){
+        pwmBits[i] = pwmResolution(1000);
+        ledcSetup(pwmChannels[i], 1000, pwmBits[i]);
+        ledcAttachPin(pwmPins[i], pwmChannels[i]);
+        ledcWrite(pwmChannels[i], 0);
+    }
+
     adsOk = ads.begin(ADS_ADDR, &Wire);          // faz o Wire.begin() padrão
     if(!adsOk){
         plcLog.println("ADS1115 nao encontrado: A0..A3 ficam em 0");
@@ -78,21 +140,22 @@ void initIO(){
 // ---------------- TAGS ----------------
 static bool parseField(const char *s, TagField &field){
     if(strcmp(s, "EN") == 0)  field = FLD_EN;
-    else if(strcmp(s, "TT") == 0)  field = FLD_TT;
-    else if(strcmp(s, "DN") == 0)  field = FLD_DN;
-    else if(strcmp(s, "ACC") == 0) field = FLD_ACC;
-    else if(strcmp(s, "PRE") == 0) field = FLD_PRE;
+    else if(strcmp(s, "TT") == 0)   field = FLD_TT;
+    else if(strcmp(s, "DN") == 0)   field = FLD_DN;
+    else if(strcmp(s, "ACC") == 0)  field = FLD_ACC;
+    else if(strcmp(s, "PRE") == 0)  field = FLD_PRE;
+    else if(strcmp(s, "DUTY") == 0) field = FLD_DUTY;
     else return false;
     return true;
 }
 
-// Converte "I0", "Q1", "T0.DN", "C2.ACC", "A0" ou "2500" em TagRef.
+// Converte "I0", "Q1", "T0.DN", "C2.ACC", "A0", "P1.DUTY" ou "2500" em TagRef.
 // Retorna false para qualquer tag que não exista no hardware/memória.
 bool resolveTag(const char *name, TagRef &ref){
     ref = TagRef();
     if(name == nullptr || name[0] == '\0') return false;
 
-    // número literal (COMPARE): 2500, -10
+    // número literal (COMPARE, duty do PWM): 2500, -10
     if(isdigit((unsigned char)name[0]) || name[0] == '-'){
         char *end;
         ref.kind = TAG_CONST;
@@ -100,7 +163,7 @@ bool resolveTag(const char *name, TagRef &ref){
         return end != name && *end == '\0';
     }
 
-    // letra + número: I0, Q1, M3, T0, C2, A0
+    // letra + número: I0, Q1, M3, T0, C2, A0, P1
     const char *p = name + 1;
     if(!isdigit((unsigned char)*p)) return false;
 
@@ -119,18 +182,22 @@ bool resolveTag(const char *name, TagRef &ref){
         case 'T': ref.kind = TAG_TIMER;   limit = NUM_TIMERS;   break;
         case 'C': ref.kind = TAG_COUNTER; limit = NUM_COUNTERS; break;
         case 'A': ref.kind = TAG_ANALOG;  limit = NUM_ANALOGS;  break;
+        case 'P': ref.kind = TAG_PWM;     limit = NUM_PWMS;     break;
         default: return false;
     }
     if(index >= limit) return false;
     ref.index = index;
 
-    // campo opcional: T0.DN, C1.ACC (só existe em timers e contadores)
+    // campo opcional: T0.DN, C1.ACC, P0.EN (só existe em timers, contadores e PWM)
     if(*p == '\0') return true;
     if(*p != '.') return false;
-    if(ref.kind != TAG_TIMER && ref.kind != TAG_COUNTER) return false;
+    if(ref.kind != TAG_TIMER && ref.kind != TAG_COUNTER && ref.kind != TAG_PWM) return false;
     if(!parseField(p + 1, ref.field)) return false;
-    if(ref.kind == TAG_COUNTER && (ref.field == FLD_EN || ref.field == FLD_TT)) return false;
-    return true;
+    switch(ref.kind){
+        case TAG_TIMER:   return ref.field != FLD_DUTY;
+        case TAG_COUNTER: return ref.field != FLD_EN && ref.field != FLD_TT && ref.field != FLD_DUTY;
+        default:          return ref.field == FLD_EN || ref.field == FLD_DUTY;     // TAG_PWM
+    }
 }
 
 bool isBoolTag(const TagRef &ref){
@@ -140,6 +207,7 @@ bool isBoolTag(const TagRef &ref){
         case TAG_MEMORY:  return ref.field == FLD_NONE;
         case TAG_TIMER:   return ref.field == FLD_EN || ref.field == FLD_TT || ref.field == FLD_DN;
         case TAG_COUNTER: return ref.field == FLD_DN;
+        case TAG_PWM:     return ref.field == FLD_EN;
         default:          return false;
     }
 }
@@ -150,6 +218,7 @@ bool isValueTag(const TagRef &ref){
         case TAG_ANALOG:  return true;
         case TAG_TIMER:
         case TAG_COUNTER: return ref.field == FLD_ACC || ref.field == FLD_PRE;
+        case TAG_PWM:     return ref.field == FLD_DUTY;
         default:          return false;
     }
 }
@@ -187,6 +256,9 @@ void writeOutputs(){
     for(uint8_t i = 0; i < NUM_OUTPUTS; i++){
         digitalWrite(outputPins[i], outputImage[i]);
     }
+    for(uint8_t i = 0; i < NUM_PWMS; i++){
+        writePWM(i);
+    }
 }
 
 bool readTag(const TagRef &ref){
@@ -203,6 +275,8 @@ bool readTag(const TagRef &ref){
         }
         case TAG_COUNTER:
             return ref.field == FLD_DN && counters[ref.index].DN;
+        case TAG_PWM:
+            return ref.field == FLD_EN && pwmEnable[ref.index];
         default:
             return false;
     }
@@ -224,6 +298,8 @@ long readTagValue(const TagRef &ref){
             if(ref.field == FLD_PRE) return c.PRE;
             return 0;
         }
+        case TAG_PWM:
+            return ref.field == FLD_DUTY ? pwmDuty[ref.index] : 0;
         default:
             return 0;
     }
@@ -319,23 +395,41 @@ void resetCounter(uint8_t idx){
     c.DN = false;
 }
 
+// ---------------- PWM ----------------
+// Linha verdadeira: saída habilitada com o duty normalizado (valor * 1000 / dutyMax, limitado a 0..1000 ‰).
+// Linha falsa: saída desabilitada, duty efetivo 0 e pino em nível baixo.
+void executePWM(uint8_t idx, bool rungCondition, unsigned long freq, long duty, long dutyMax){
+    long permille = (long)((long long)duty * 1000 / dutyMax);   // dutyMax >= 1 garantido pelo parser
+    if(permille < 0) permille = 0;
+    if(permille > 1000) permille = 1000;
+
+    pwmFreq[idx] = freq;
+    pwmEnable[idx] = rungCondition;
+    pwmDuty[idx] = rungCondition ? permille : 0;
+}
+
 // ---------------- RESET / DEBUG ----------------
 void resetPLCState(){
     for(uint8_t i = 0; i < NUM_OUTPUTS; i++)  outputImage[i] = false;
     for(uint8_t i = 0; i < NUM_MEMORIES; i++) memoryState[i] = false;
     for(uint8_t i = 0; i < NUM_TIMERS; i++)   timers[i] = Timer();
     for(uint8_t i = 0; i < NUM_COUNTERS; i++) counters[i] = Counter();
+    for(uint8_t i = 0; i < NUM_PWMS; i++){    // o LEDC é desligado por writeOutputs() no fim do scan
+        pwmEnable[i] = false;
+        pwmFreq[i] = 0;
+        pwmDuty[i] = 0;
+    }
 
     lastState[0] = '\0';    // força a impressão do estado inicial
     plcLog.println("PLC state resetado!");
 }
 
-// Formato: I=0100 Q=10 M=0001 T=110,000,000,000 C=2,0,0,0
+// Formato: I=0100 Q=1000 M=0001 T=110,000,000,000 C=2,0,0,0 S=R
 //   I/Q/M = um bit por tag (I0 primeiro) | T = EN,TT,DN de cada timer | C = ACC de cada contador
 // Só imprime quando algo muda (o ACC do timer fica de fora para não imprimir a cada scan).
 void printStateIfChanged(){
     if(stateDumpRequested.exchange(false)) lastState[0] = '\0';
-    
+
     char buf[128];
     size_t n = 0;
 
@@ -390,5 +484,30 @@ void printAnalogIfChanged(){
     }
     plcLog.println(buf);
     sentOnce = true;
+    lastMs = now;
+}
+
+// Formato: P=1:500,0:0  (por canal P0..P1: EN:duty efetivo em ‰)
+// Linha separada, como a analógica: o duty pode seguir uma entrada analógica e não deve forçar a linha de estado.
+// No máximo 10 linhas/s e só quando algo mudou desde a última enviada.
+static const unsigned long PWM_REPORT_MS = 100;
+
+void printPwmIfChanged(){
+    static char last[32] = "";
+    static unsigned long lastMs = 0;
+
+    bool dump = pwmDumpRequested.exchange(false);
+    unsigned long now = millis();
+    if(!dump && now - lastMs < PWM_REPORT_MS) return;
+
+    char buf[32];
+    size_t n = snprintf(buf, sizeof(buf), "P=");
+    for(uint8_t i = 0; i < NUM_PWMS; i++){
+        n += snprintf(buf + n, sizeof(buf) - n, "%s%d:%ld", i ? "," : "", pwmEnable[i] ? 1 : 0, pwmDuty[i]);
+    }
+    if(!dump && strcmp(buf, last) == 0) return;
+
+    plcLog.println(buf);
+    strcpy(last, buf);
     lastMs = now;
 }

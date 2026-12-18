@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { fmtDuty } from "../engine/format";
 import type { Snapshot } from "../engine/plc";
 
 interface Props {
@@ -64,6 +65,18 @@ export function IOPanel({ snap, symbols, online, setInput, setAnalog }: Props) {
           <div className="io-row" key={i}>
             <span className={on ? "lamp out on" : "lamp out"} />
             <span className="mono">Q{i}{name(`Q${i}`) && <span className="symname"> · {name(`Q${i}`)}</span>}</span>
+          </div>
+        ))}
+      </div>
+
+      <h2>{online ? "PWM · hardware" : "PWM"}</h2>
+      <div className="io-list">
+        {snap.pwm.map((p, i) => (
+          <div className="pwm-row" key={i} title={p.freq > 0 ? `P${i} · ${p.freq} Hz` : `P${i}`}>
+            <span className={p.EN ? "lamp out on" : "lamp out"} />
+            <span className="mono">P{i}{name(`P${i}`) && <span className="symname"> · {name(`P${i}`)}</span>}</span>
+            <span className="duty-bar"><span style={{ width: `${p.duty / 10}%` }} /></span>
+            <span className="mono value">{fmtDuty(p.duty)} %</span>
           </div>
         ))}
       </div>

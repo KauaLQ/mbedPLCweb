@@ -1,6 +1,6 @@
 import type { PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import type { Snapshot } from "../engine/plc";
-import { fmtSec } from "../engine/format";
+import { fmtDuty, fmtSec } from "../engine/format";
 import { symbolOf } from "../engine/tags";
 import type { LogicNode, Output } from "../engine/types";
 import type { DropZone, OutHint } from "../editor/tree";
@@ -215,6 +215,10 @@ export function drawOutput(o: Output, x: number, y: number, powerIn: boolean, ct
       const c = snap.counters[idx];
       line2 = `${c.ACC} / ${o.preset ?? 0}`;
       on = c.DN;
+    } else if (o.type === "PWM") {
+      const p = snap.pwm[idx];
+      line2 = `${o.freq ?? 0}Hz ${fmtDuty(p.duty)}%`;
+      on = p.EN;
     } else {
       line1 = "RES";
       line2 = o.pin;

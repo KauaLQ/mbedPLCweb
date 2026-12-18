@@ -88,6 +88,7 @@ void plcTask(void *pvParameters){
 #ifdef PLC_DEBUG
         printStateIfChanged();
         printAnalogIfChanged();
+        printPwmIfChanged();
         if(millis() - lastReport >= 5000){
             plcLog.printf("Scan max: %lu us | Stack livre (plcTask): %u bytes\n",
                           maxScanUs, (unsigned)uxTaskGetStackHighWaterMark(NULL));

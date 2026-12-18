@@ -1,4 +1,4 @@
-import { BASE_TAGS, MAX_SYMBOL_LEN, TAGS, needsPreset, pinsForOutput } from "../engine/tags";
+import { BASE_TAGS, MAX_SYMBOL_LEN, PWM_FREQ_MAX, PWM_FREQ_MIN, TAGS, needsPreset, pinsForOutput } from "../engine/tags";
 import type { CmpOp, LogicNode, Mode, Output, OutputType, Program, Rung } from "../engine/types";
 import { normalize, uid } from "./tree";
 
@@ -10,7 +10,7 @@ const MAX_LONG = 2147483647;         // long de 32 bits do ESP32
 const MAX_COMMENT = 200;
 
 const CMP_OPS: CmpOp[] = [">", "<", ">=", "<=", "==", "!="];
-const OUTPUT_TYPES: OutputType[] = ["COIL", "SET", "RESET", "TON", "TOF", "CTU", "RES_TIMER", "RES_COUNTER"];
+const OUTPUT_TYPES: OutputType[] = ["COIL", "SET", "RESET", "TON", "TOF", "CTU", "PWM", "RES_TIMER", "RES_COUNTER"];
 
 export type ExportResult = { ok: true; json: string; bytes: number } | { ok: false; error: string };
 export type ImportResult = { ok: true; program: Program; bytes: number } | { ok: false; error: string };
@@ -33,6 +33,12 @@ function nodeOut(n: LogicNode): object {
 
 function outputOut(o: Output): object {
   const base = { type: o.type, pin: o.pin };
+  if (o.type === "PWM") {
+    return {
+      ...base, freq: o.freq ?? 0, duty: o.duty ?? "0",
+      ...(o.max !== undefined && o.max !== 1000 ? { max: o.max } : {}),
+    };
+  }
   return needsPreset(o.type) ? { ...base, preset: o.preset ?? 0 } : base;
 }
 
@@ -134,7 +140,7 @@ function parseOutput(v: unknown): Output {
   const t = type as OutputType;
 
   const pin = text(v.pin);
-  if (!pinsForOutput(t).includes(pin)) throw tagError(pin);   // COIL/SET/RESET: Q e M | TON/TOF: T | CTU: C
+  if (!pinsForOutput(t).includes(pin)) throw tagError(pin);   // COIL/SET/RESET: Q e M | TON/TOF: T | CTU: C | PWM: P
 
   const out: Output = { id: uid(), type: t, pin };
   if (needsPreset(t)) {
@@ -143,6 +149,22 @@ function parseOutput(v: unknown): Output {
       throw new Error(`preset ausente ou inválido em ${pin}`);
     }
     out.preset = p;
+  }
+
+  if (t === "PWM") {
+    const f = v.freq;
+    if (typeof f !== "number" || !Number.isInteger(f) || f < PWM_FREQ_MIN || f > PWM_FREQ_MAX) {
+      throw new Error(`frequência PWM inválida em ${pin} (${PWM_FREQ_MIN} a ${PWM_FREQ_MAX} Hz)`);
+    }
+    out.freq = f;
+    out.duty = valueTag(v.duty);                 // número ou tag de valor; ausente vira erro de tag
+    if (v.max !== undefined) {
+      const m = v.max;
+      if (typeof m !== "number" || !Number.isInteger(m) || m < 1 || m > MAX_LONG) {
+        throw new Error(`fim de escala PWM inválido em ${pin}`);
+      }
+      out.max = m;
+    }
   }
   return out;
 }

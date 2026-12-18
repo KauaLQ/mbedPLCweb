@@ -117,6 +117,33 @@ static bool isCounterTag(const TagRef &ref){
     return ref.kind == TAG_COUNTER && ref.field == FLD_NONE;
 }
 
+static bool isPwmTag(const TagRef &ref){
+    return ref.kind == TAG_PWM && ref.field == FLD_NONE;
+}
+
+// PWM: {"type":"PWM","pin":"P0","freq":1000,"duty":500}
+//      {"type":"PWM","pin":"P1","freq":50,"duty":"A0","max":3300}   (duty de uma tag, com fim de escala)
+static bool parsePwm(JsonObjectConst obj, const char *pin, Output &out){
+    JsonVariantConst freq = obj["freq"];
+    if(!freq.is<long>() || freq.as<long>() < PWM_FREQ_MIN || freq.as<long>() > PWM_FREQ_MAX){
+        plcLog.printf("Frequencia PWM invalida em %s (%ld a %ld Hz)\n", pin, PWM_FREQ_MIN, PWM_FREQ_MAX);
+        return false;
+    }
+    out.freq = freq.as<long>();
+
+    if(!parseValueTag(obj["duty"], out.duty)) return false;     // número direto ou tag de valor
+
+    JsonVariantConst scale = obj["max"];                        // opcional: padrão 1000 (duty já em ‰)
+    if(!scale.isNull()){
+        if(!scale.is<long>() || scale.as<long>() < 1){
+            plcLog.printf("Fim de escala PWM invalido em %s\n", pin);
+            return false;
+        }
+        out.dutyMax = scale.as<long>();
+    }
+    return true;
+}
+
 static bool parseOutput(JsonObjectConst obj, Output &out){
     const char *type = obj["type"] | "COIL";
     const char *pin = obj["pin"] | "";
@@ -131,6 +158,7 @@ static bool parseOutput(JsonObjectConst obj, Output &out){
     else if(strcmp(type, "TON") == 0)   { out.type = OUT_TON;         targetOk = isTimerTag(out.target);   needsPreset = true; }
     else if(strcmp(type, "TOF") == 0)   { out.type = OUT_TOF;         targetOk = isTimerTag(out.target);   needsPreset = true; }
     else if(strcmp(type, "CTU") == 0)   { out.type = OUT_CTU;         targetOk = isCounterTag(out.target); needsPreset = true; }
+    else if(strcmp(type, "PWM") == 0)   { out.type = OUT_PWM;         targetOk = isPwmTag(out.target); }
     else if(strcmp(type, "RES_TIMER") == 0)   { out.type = OUT_RES_TIMER;   targetOk = isTimerTag(out.target); }
     else if(strcmp(type, "RES_COUNTER") == 0) { out.type = OUT_RES_COUNTER; targetOk = isCounterTag(out.target); }
     else{
@@ -148,6 +176,8 @@ static bool parseOutput(JsonObjectConst obj, Output &out){
         }
         out.preset = preset.as<long>();
     }
+
+    if(out.type == OUT_PWM) return parsePwm(obj, pin, out);
     return true;
 }
 

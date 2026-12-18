@@ -1,7 +1,7 @@
 import type { Program } from "../engine/types";
 
 // Avisos que não impedem o envio, mas quase sempre são engano:
-//  - o mesmo timer/contador instruído em mais de um lugar (os dois brigam pelo mesmo estado);
+//  - o mesmo timer/contador/PWM instruído em mais de um lugar (as instruções brigam pelo mesmo estado);
 //  - mais de uma bobina (COIL) na mesma saída/memória (vale a última linha do scan).
 // Devolve rungId -> mensagens.
 export function lintProgram(p: Program): Map<string, string[]> {
@@ -16,6 +16,7 @@ export function lintProgram(p: Program): Map<string, string[]> {
     for (const o of r.outputs) {
       if (o.type === "TON" || o.type === "TOF") add(`T:${o.pin}`, `${o.pin} é usado por mais de um temporizador`, r.id);
       else if (o.type === "CTU") add(`C:${o.pin}`, `${o.pin} é usado por mais de um contador`, r.id);
+      else if (o.type === "PWM") add(`P:${o.pin}`, `${o.pin} é usado por mais de uma instrução PWM`, r.id);
       else if (o.type === "COIL") add(`Q:${o.pin}`, `${o.pin} tem mais de uma bobina (COIL)`, r.id);
     }
   }

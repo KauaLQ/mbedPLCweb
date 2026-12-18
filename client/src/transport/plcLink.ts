@@ -1,6 +1,6 @@
 // Protocolo com o firmware (independe do meio de transporte).
 import { NUM } from "../engine/tags";
-import type { HwState, HwTimer, PlcMode } from "../engine/types";
+import type { HwPwm, HwState, HwTimer, PlcMode } from "../engine/types";
 
 // Mesmo enquadramento que o script/json_serial.py usa
 export const frameProgram = (json: string) => `<START>${json}<END>`;
@@ -19,6 +19,17 @@ export function parseAnalogLine(line: string): number[] | null {
   if (!m) return null;
   const values = m[1].split(",").map(Number);
   return values.length === NUM.A ? values : null;
+}
+
+// Linha PWM do firmware (printPwmIfChanged): "P=1:500,0:0" = EN:duty efetivo (‰) de P0..P1
+export function parsePwmLine(line: string): HwPwm[] | null {
+  const m = /^P=([01]:\d+(?:,[01]:\d+)*)$/.exec(line.trim());
+  if (!m) return null;
+  const items = m[1].split(",").map((s) => {
+    const [en, duty] = s.split(":");
+    return { EN: en === "1", duty: Number(duty) };
+  });
+  return items.length === NUM.P ? items : null;
 }
 
 const MODES: Record<string, PlcMode> = { R: "RUN", S: "STOP", E: "ERROR" };

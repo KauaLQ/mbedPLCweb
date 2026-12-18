@@ -5,13 +5,14 @@
 // ---------------- TAGS ----------------
 enum TagKind {
     TAG_NONE,
-    TAG_CONST,      // número literal (usado no COMPARE)
+    TAG_CONST,      // número literal (usado no COMPARE e no duty do PWM)
     TAG_INPUT,      // I0..I3
     TAG_OUTPUT,     // Q0..Q3
     TAG_MEMORY,     // M0..M3
     TAG_TIMER,      // T0..T3
     TAG_COUNTER,    // C0..C3
-    TAG_ANALOG      // A0..A3
+    TAG_ANALOG,     // A0..A3
+    TAG_PWM         // P0..P1
 };
 
 enum TagField {
@@ -20,7 +21,8 @@ enum TagField {
     FLD_TT,
     FLD_DN,
     FLD_ACC,
-    FLD_PRE
+    FLD_PRE,
+    FLD_DUTY        // só em PWM: duty efetivo em ‰
 };
 
 // Tag já resolvida no parse: "T0.DN" vira {TAG_TIMER, FLD_DN, 0}.
@@ -84,6 +86,7 @@ enum OutputType {
     OUT_TON,
     OUT_TOF,
     OUT_CTU,
+    OUT_PWM,
     OUT_RES_TIMER,
     OUT_RES_COUNTER
 };
@@ -92,6 +95,9 @@ struct Output {
     OutputType type = OUT_COIL;
     TagRef target;
     unsigned long preset = 0;   // TON, TOF, CTU
+    unsigned long freq = 0;     // PWM: frequência em Hz
+    TagRef duty;                // PWM: constante ou tag de valor (A0, T0.ACC...)
+    long dutyMax = 1000;        // PWM: valor de `duty` que equivale a 100 %
 };
 
 struct Timer {

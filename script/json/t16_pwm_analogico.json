@@ -1,0 +1,1 @@
+{"lines":[{"logic":{"type":"CONTACT","pin":"I0","mode":"NO"},"outputs":[{"type":"PWM","pin":"P0","freq":5000,"duty":"A0","max":3300}]},{"logic":{"type":"CONTACT","pin":"I1","mode":"NO"},"outputs":[{"type":"PWM","pin":"P1","freq":200,"duty":"A1","max":3300}]}]}
